@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moneytrack"
+version = "0.1.0"
+description = "Personal finance and price tracker backed by MySQL"
+requires-python = ">=3.11"
+dependencies = [
+    "mysql-connector-python>=9.0,<10",
+    "python-dotenv>=1.0,<2",
+    "requests>=2.32,<3",
+    "beautifulsoup4>=4.12,<5",
+    "soupsieve>=4.0.1,<5",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "bandit>=1.7",
+    "pip-audit>=2.7",
+]
+
+[project.scripts]
+moneytrack = "moneytrack.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
