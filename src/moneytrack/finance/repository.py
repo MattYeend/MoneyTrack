@@ -1,0 +1,124 @@
+"""Parameterised data access for the finance feature."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from mysql.connector.abstracts import MySQLCursorAbstract
+
+Row = dict[str, Any]
+
+_INSERT_TRANSACTION = (
+    "INSERT INTO transactions "
+    "(account_id, category_id, booked_on, description, amount_pence, dedupe_hash) "
+    "VALUES (%s, %s, %s, %s, %s, %s) "
+    "ON DUPLICATE KEY UPDATE id = id"
+)
+
+
+def insert_account(cursor: MySQLCursorAbstract, name: str, currency: str) -> int:
+    cursor.execute(
+        "INSERT INTO accounts (name, currency) VALUES (%s, %s)", (name, currency)
+    )
+    return int(cursor.lastrowid)
+
+
+def get_account_id(cursor: MySQLCursorAbstract, name: str) -> int | None:
+    cursor.execute("SELECT id FROM accounts WHERE name = %s", (name,))
+    row = cursor.fetchone()
+    return int(row["id"]) if row else None
+
+
+def insert_category(cursor: MySQLCursorAbstract, name: str) -> int:
+    cursor.execute("INSERT INTO categories (name) VALUES (%s)", (name,))
+    return int(cursor.lastrowid)
+
+
+def get_category_id(cursor: MySQLCursorAbstract, name: str) -> int | None:
+    cursor.execute("SELECT id FROM categories WHERE name = %s", (name,))
+    row = cursor.fetchone()
+    return int(row["id"]) if row else None
+
+
+def insert_rule(cursor: MySQLCursorAbstract, category_id: int, pattern: str) -> None:
+    cursor.execute(
+        "INSERT INTO category_rules (category_id, pattern) VALUES (%s, %s)",
+        (category_id, pattern),
+    )
+
+
+def list_rules(cursor: MySQLCursorAbstract) -> list[Row]:
+    """Return rules with the most specific (longest) pattern first."""
+    cursor.execute(
+        "SELECT category_id, pattern FROM category_rules "
+        "ORDER BY CHAR_LENGTH(pattern) DESC, id"
+    )
+    return cursor.fetchall()
+
+
+def count_transactions(cursor: MySQLCursorAbstract, account_id: int) -> int:
+    cursor.execute(
+        "SELECT COUNT(*) AS total FROM transactions WHERE account_id = %s",
+        (account_id,),
+    )
+    row = cursor.fetchone()
+    return int(row["total"])
+
+
+def insert_transactions(
+    cursor: MySQLCursorAbstract, rows: list[tuple[Any, ...]], chunk_size: int = 1000
+) -> None:
+    for start in range(0, len(rows), chunk_size):
+        cursor.executemany(_INSERT_TRANSACTION, rows[start : start + chunk_size])
+
+
+def apply_rule(cursor: MySQLCursorAbstract, category_id: int, pattern: str) -> int:
+    """Categorise matching uncategorised rows. LIKE wildcards are escaped."""
+    escaped = pattern.replace("|", "||").replace("%", "|%").replace("_", "|_")
+    cursor.execute(
+        "UPDATE transactions SET category_id = %s "
+        "WHERE category_id IS NULL AND description LIKE %s ESCAPE '|'",
+        (category_id, f"%{escaped}%"),
+    )
+    return int(cursor.rowcount)
+
+
+def list_transactions(
+    cursor: MySQLCursorAbstract, limit: int, offset: int
+) -> list[Row]:
+    cursor.execute(
+        "SELECT t.id, a.name AS account, c.name AS category, t.booked_on, "
+        "t.description, t.amount_pence "
+        "FROM transactions t "
+        "JOIN accounts a ON a.id = t.account_id "
+        "LEFT JOIN categories c ON c.id = t.category_id "
+        "ORDER BY t.booked_on DESC, t.id DESC LIMIT %s OFFSET %s",
+        (limit, offset),
+    )
+    return cursor.fetchall()
+
+
+def month_totals(cursor: MySQLCursorAbstract, start: date, end: date) -> Row:
+    cursor.execute(
+        "SELECT "
+        "COALESCE(SUM(CASE WHEN amount_pence > 0 THEN amount_pence END), 0) "
+        "AS income_pence, "
+        "COALESCE(SUM(CASE WHEN amount_pence < 0 THEN -amount_pence END), 0) "
+        "AS spent_pence "
+        "FROM transactions WHERE booked_on >= %s AND booked_on < %s",
+        (start, end),
+    )
+    return cursor.fetchone()
+
+
+def spend_by_category(cursor: MySQLCursorAbstract, start: date, end: date) -> list[Row]:
+    cursor.execute(
+        "SELECT COALESCE(c.name, 'Uncategorised') AS category, "
+        "SUM(-t.amount_pence) AS spent_pence, COUNT(*) AS transactions "
+        "FROM transactions t LEFT JOIN categories c ON c.id = t.category_id "
+        "WHERE t.booked_on >= %s AND t.booked_on < %s AND t.amount_pence < 0 "
+        "GROUP BY category ORDER BY spent_pence DESC",
+        (start, end),
+    )
+    return cursor.fetchall()

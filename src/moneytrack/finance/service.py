@@ -1,0 +1,167 @@
+"""Business rules for the personal finance feature."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from mysql.connector import Error as MySQLError
+
+from moneytrack import audit
+from moneytrack.db import get_cursor, is_duplicate_entry
+from moneytrack.errors import DuplicateError, NotFoundError
+from moneytrack.finance import repository
+from moneytrack.finance.csv_import import dedupe_hash, read_statement
+from moneytrack.validation import (
+    month_bounds,
+    parse_month,
+    validate_actor,
+    validate_currency,
+    validate_name,
+    validate_paging,
+    validate_rule_pattern,
+)
+
+Row = dict[str, Any]
+
+
+def _match_category(rules: list[Row], description: str) -> int | None:
+    lowered = description.lower()
+    for rule in rules:
+        if str(rule["pattern"]).lower() in lowered:
+            return int(rule["category_id"])
+    return None
+
+
+def add_account(actor: str, name: str, currency: str = "GBP") -> int:
+    actor = validate_actor(actor)
+    name = validate_name(name, "Account name")
+    currency = validate_currency(currency)
+    try:
+        with get_cursor() as cursor:
+            account_id = repository.insert_account(cursor, name, currency)
+            audit.record(
+                cursor, actor, "ACCOUNT_ADD", {"name": name, "currency": currency}
+            )
+    except MySQLError as exc:
+        if is_duplicate_entry(exc):
+            raise DuplicateError(f"Account already exists: {name}") from exc
+        raise
+    return account_id
+
+
+def add_category(actor: str, name: str) -> int:
+    actor = validate_actor(actor)
+    name = validate_name(name, "Category name")
+    try:
+        with get_cursor() as cursor:
+            category_id = repository.insert_category(cursor, name)
+            audit.record(cursor, actor, "CATEGORY_ADD", {"name": name})
+    except MySQLError as exc:
+        if is_duplicate_entry(exc):
+            raise DuplicateError(f"Category already exists: {name}") from exc
+        raise
+    return category_id
+
+
+def add_rule(actor: str, category_name: str, pattern: str) -> None:
+    actor = validate_actor(actor)
+    category_name = validate_name(category_name, "Category name")
+    pattern = validate_rule_pattern(pattern)
+    try:
+        with get_cursor() as cursor:
+            category_id = repository.get_category_id(cursor, category_name)
+            if category_id is None:
+                raise NotFoundError(f"No category named {category_name}")
+            repository.insert_rule(cursor, category_id, pattern)
+            audit.record(
+                cursor,
+                actor,
+                "RULE_ADD",
+                {"category": category_name, "pattern": pattern},
+            )
+    except MySQLError as exc:
+        if is_duplicate_entry(exc):
+            raise DuplicateError(f"A rule for '{pattern}' already exists") from exc
+        raise
+
+
+def import_statement(
+    actor: str, account_name: str, path: Path, date_format: str = "%Y-%m-%d"
+) -> dict[str, int]:
+    actor = validate_actor(actor)
+    account_name = validate_name(account_name, "Account name")
+    rows = read_statement(path, date_format)  # validated before any database work
+    with get_cursor() as cursor:
+        account_id = repository.get_account_id(cursor, account_name)
+        if account_id is None:
+            raise NotFoundError(f"No account named {account_name}")
+        rules = repository.list_rules(cursor)
+        before = repository.count_transactions(cursor, account_id)
+        repository.insert_transactions(
+            cursor,
+            [
+                (
+                    account_id,
+                    _match_category(rules, row.description),
+                    row.booked_on,
+                    row.description,
+                    row.amount_pence,
+                    dedupe_hash(account_id, row),
+                )
+                for row in rows
+            ],
+        )
+        imported = repository.count_transactions(cursor, account_id) - before
+        audit.record(
+            cursor,
+            actor,
+            "STATEMENT_IMPORT",
+            {"account": account_name, "rows": len(rows), "imported": imported},
+        )
+    return {
+        "rows": len(rows),
+        "imported": imported,
+        "skipped_duplicates": len(rows) - imported,
+    }
+
+
+def apply_rules(actor: str) -> int:
+    actor = validate_actor(actor)
+    with get_cursor() as cursor:
+        updated = 0
+        for rule in repository.list_rules(cursor):
+            updated += repository.apply_rule(
+                cursor, int(rule["category_id"]), str(rule["pattern"])
+            )
+        audit.record(cursor, actor, "RULES_APPLY", {"updated": updated})
+    return updated
+
+
+def list_transactions(limit: int = 50, offset: int = 0) -> list[Row]:
+    limit, offset = validate_paging(limit, offset)
+    with get_cursor() as cursor:
+        return repository.list_transactions(cursor, limit, offset)
+
+
+def monthly_report(month: str) -> dict[str, Any]:
+    start, end = month_bounds(parse_month(month))
+    with get_cursor() as cursor:
+        totals = repository.month_totals(cursor, start, end)
+        categories = repository.spend_by_category(cursor, start, end)
+    income = int(totals["income_pence"])
+    spent = int(totals["spent_pence"])
+    return {
+        "month": start.strftime("%Y-%m"),
+        "income_pence": income,
+        "spent_pence": spent,
+        "net_pence": income - spent,
+        "categories": [
+            {
+                "category": row["category"],
+                "spent_pence": int(row["spent_pence"]),
+                "transactions": int(row["transactions"]),
+            }
+            for row in categories
+        ],
+    }
