@@ -1,0 +1,425 @@
+# MoneyTrack
+
+A command line tool that combines a **personal finance tracker** and a **price tracker**, backed by MySQL.
+
+- Import bank statements from CSV, categorise transactions with keyword rules and see monthly income and spend.
+- Watch product prices on retailer pages, keep a price history and get alerts when a price hits your target or drops.
+- Every change is written to an append-only audit log.
+
+Built with Python 3.11+ and MySQL 8, following secure coding practice aligned to ISO 27001:2022.
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Run](#run)
+- [Run with Docker](#run-with-docker)
+- [Test](#test)
+- [Configuration](#configuration)
+- [Project structure](#project-structure)
+- [Security](#security)
+- [Contributing](#contributing)
+- [Troubleshooting](#troubleshooting)
+
+## What it does
+
+### Personal finance
+
+| Command | Purpose |
+|---|---|
+| `finance add-account` | Create an account such as "Current account" |
+| `finance add-category` | Create a spending category |
+| `finance add-rule` | Categorise any description containing some text |
+| `finance import` | Import a bank statement CSV (safe to re-run, duplicates are skipped) |
+| `finance apply-rules` | Categorise existing uncategorised transactions |
+| `finance transactions` | List recent transactions as JSON |
+| `finance report` | Income, spend and net for a month, with spend by category |
+
+Money is stored as integer pence and parsed with `Decimal`, never `float`.
+
+### Price tracker
+
+| Command | Purpose |
+|---|---|
+| `prices add` | Track a product by URL and CSS selector, with an optional target price |
+| `prices check` | Fetch current prices, store them and flag drops and target hits |
+| `prices history` | Show the stored price history |
+| `prices list` | List tracked products |
+| `prices remove` | Stop tracking a product and delete its history |
+
+Fetching is hardened against server-side request forgery: HTTPS only, a mandatory domain allow-list, private and loopback addresses blocked, no redirects and a response size cap.
+
+### Combined view
+
+`moneytrack summary --month 2026-12` prints the monthly spend report followed by the price watchlist.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Expected error (validation, not found, duplicate, fetch problem) |
+| 2 | Configuration error |
+| 3 | Database error (details are in the log) |
+| 4 | One or more price checks failed |
+
+## Requirements
+
+- Python 3.11 or newer
+- MySQL 8.0 or newer (or Docker, see [Run with Docker](#run-with-docker))
+- `git`, and `openssl` for generating passwords
+
+## Install
+
+### 1. Clone and create a virtual environment
+
+```bash
+git clone <your-repository-url> moneytrack
+cd moneytrack
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -e ".[dev]"
+```
+
+### 2. Create the database
+
+Run as a MySQL administrator:
+
+```bash
+mysql -u root -p < sql/001_schema.sql
+```
+
+If MySQL rejects trigger creation with error 1419 (binary logging enabled), ask your DBA to enable `log_bin_trust_function_creators`.
+
+### 3. Create the application user
+
+Generate a password and keep it out of your shell history:
+
+```bash
+openssl rand -hex 24
+MYSQL_HISTFILE=/dev/null mysql -u root -p
+```
+
+Then, inside the MySQL prompt:
+
+```sql
+CREATE USER 'moneytrack_app'@'localhost' IDENTIFIED BY '<paste the password>' REQUIRE SSL;
+source sql/002_app_grants.sql
+```
+
+The user has no `GRANT ALL`, no DDL rights and only `SELECT` and `INSERT` on the audit log.
+
+### 4. Configure
+
+```bash
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env` and set at least:
+
+- `DB_PASSWORD`: the password you generated
+- `PRICE_ALLOWED_DOMAINS`: comma-separated retailer domains, for example `shop.example.com`
+
+`.env` is git-ignored. Never commit it.
+
+## Run
+
+Set a name for the audit trail (it defaults to your operating system user):
+
+```bash
+export MONEYTRACK_ACTOR=alice
+```
+
+### Personal finance
+
+Statement CSVs need `date`, `description` and `amount` columns (negative amounts are spending):
+
+```
+date,description,amount
+2026-12-01,TESCO STORES 1234,-23.45
+2026-12-01,SALARY ACME LTD,2500.00
+```
+
+```bash
+moneytrack finance add-account "Current account"
+moneytrack finance add-category Groceries
+moneytrack finance add-rule Groceries tesco
+moneytrack finance import "Current account" statement.csv --date-format "%Y-%m-%d"
+moneytrack finance apply-rules
+moneytrack finance transactions --limit 20
+moneytrack finance report --month 2026-12
+```
+
+Supported date formats are `%Y-%m-%d` (default) and `%d/%m/%Y`. Files over 5 MB or 50,000 rows are rejected.
+
+### Price tracker
+
+```bash
+moneytrack prices add "Kettle" "https://shop.example.com/kettle" --selector "span.price" --target 24.99
+moneytrack prices check
+moneytrack prices history "Kettle"
+moneytrack prices list
+moneytrack prices remove "Kettle"
+```
+
+To find a selector, open the product page, right-click the price, choose Inspect and copy a CSS selector such as `span.price` or `meta[itemprop=price]`.
+
+### Combined summary
+
+```bash
+moneytrack summary --month 2026-12
+```
+
+### Schedule price checks
+
+Add to `crontab -e` to check every six hours:
+
+```bash
+0 */6 * * * cd /path/to/moneytrack && .venv/bin/moneytrack prices check >> ~/moneytrack-prices.log 2>&1
+```
+
+## Run with Docker
+
+Docker Compose runs MySQL and the tool together. MySQL has no published port and sits on an internal network. The tool container runs as a non-root user with a read-only filesystem and all capabilities dropped.
+
+### 1. Configure
+
+```bash
+cp .env.example .env
+chmod 600 .env
+openssl rand -hex 24     # run twice: one value for each password below
+```
+
+Edit `.env` and set:
+
+- `MYSQL_ROOT_PASSWORD`: the MySQL administrator password
+- `MONEYTRACK_DB_PASSWORD`: the application user password (letters and digits only, which `openssl rand -hex` gives you)
+- `PRICE_ALLOWED_DOMAINS`: the retailer domains you want to allow
+
+### 2. Start the database
+
+```bash
+mkdir -p data
+chmod +x docker/initdb/02_create_app_user.sh
+docker compose up -d db
+docker compose ps
+```
+
+On the first start MySQL creates the schema and the least-privilege application user. Wait until `db` shows as `healthy`.
+
+### 3. Build and run commands
+
+```bash
+docker compose build app
+docker compose run --rm app finance add-account "Current account"
+docker compose run --rm app finance add-category Groceries
+docker compose run --rm app finance add-rule Groceries tesco
+docker compose run --rm app finance report --month 2026-12
+docker compose run --rm app prices check
+docker compose run --rm app summary
+```
+
+Anything after `app` is passed straight to the `moneytrack` command.
+
+### 4. Import a statement
+
+Put the CSV in the `data/` folder (it is mounted read-only at `/data`):
+
+```bash
+cp ~/Downloads/statement.csv data/
+docker compose run --rm app finance import "Current account" /data/statement.csv
+```
+
+### 5. Schedule price checks
+
+```bash
+0 */6 * * * cd /path/to/moneytrack && docker compose run --rm app prices check >> ~/moneytrack-prices.log 2>&1
+```
+
+### 6. Stop, back up and reset
+
+```bash
+docker compose stop                       # stop, keep data
+docker compose down                       # remove containers, keep data
+docker compose down --volumes             # remove containers AND all data
+```
+
+Back up the database (encrypt the file before storing it):
+
+```bash
+docker compose exec db sh -c 'mysqldump --user=root --password="$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers moneytrack' > moneytrack-backup.sql
+```
+
+Changing the passwords in `.env` after the first start does not change them inside the existing data volume. To start again with new passwords, run `docker compose down --volumes` first.
+
+## Test
+
+The unit tests need no database and no network access.
+
+```bash
+pytest -q
+```
+
+Run the full set of quality and security gates (the same ones CI runs):
+
+```bash
+ruff check .
+ruff format --check .
+bandit -r src -q
+pip-audit
+pytest -q
+```
+
+Fix lint and formatting problems automatically:
+
+```bash
+ruff check --fix . && ruff format .
+```
+
+Run a single test file or test:
+
+```bash
+pytest tests/test_fetcher.py -q
+pytest tests/test_services.py::test_check_prices_alert_flags -q
+```
+
+What the tests cover: exact money handling, CSV limits and line-numbered errors, duplicate-row handling, SQL-injection-shaped input, SSRF defences (private addresses, non-HTTPS URLs, other ports, embedded credentials and non-allow-listed hosts), price extraction and alert logic.
+
+CI (GitHub Actions) runs linting, Bandit, `pip-audit`, the tests and a Docker image build on every push and pull request.
+
+## Configuration
+
+All settings come from environment variables (a `.env` file is loaded automatically).
+
+| Variable | Default | Description |
+|---|---|---|
+| `DB_HOST` | none (required) | MySQL host |
+| `DB_PORT` | `3306` | MySQL port |
+| `DB_USER` | none (required) | Application database user |
+| `DB_PASSWORD` | none (required) | Application database password |
+| `DB_NAME` | none (required) | Database name |
+| `DB_POOL_SIZE` | `5` | Connection pool size (1 to 32) |
+| `DB_SSL_DISABLED` | `false` | Set `true` only for local development |
+| `DB_SSL_CA` | empty | Path to a CA certificate; enables certificate verification |
+| `MONEYTRACK_ACTOR` | OS user | Name recorded in the audit log |
+| `PRICE_ALLOWED_DOMAINS` | none (required for prices) | Comma-separated domains the fetcher may contact |
+| `PRICE_TIMEOUT_SECONDS` | `10` | Request timeout (1 to 60) |
+| `PRICE_MAX_BYTES` | `2000000` | Maximum response size |
+| `LOG_LEVEL` | `WARNING` | Python logging level |
+| `MYSQL_ROOT_PASSWORD` | none | Docker Compose only |
+| `MONEYTRACK_DB_PASSWORD` | none | Docker Compose only |
+
+## Project structure
+
+```
+moneytrack/
+  .github/workflows/ci.yml       CI: lint, Bandit, pip-audit, tests, Docker build
+  docker/initdb/                 First-start MySQL user creation for Docker
+  sql/001_schema.sql             Tables and audit-log immutability triggers
+  sql/002_app_grants.sql         Least-privilege grants
+  src/moneytrack/
+    config.py                    Environment configuration
+    db.py                        TLS connection pool and transactions
+    money.py                     Exact pence parsing and formatting
+    validation.py                Allow-list input validation
+    audit.py                     Audit-log writer
+    finance/                     CSV import, repository, service
+    prices/                      Hardened fetcher, repository, service
+    cli.py                       The `moneytrack` command
+  tests/                         Database-free unit tests
+  Dockerfile
+  docker-compose.yml
+  pyproject.toml
+```
+
+The code follows three layers: the CLI calls a service layer (validation and business rules), which calls a repository layer (parameterised SQL only).
+
+## Security
+
+- All SQL is parameterised; inputs are validated against strict allow-lists.
+- Credentials come from the environment only and never appear in `repr` output, logs or audit rows.
+- The database user has no DDL rights and cannot modify or delete audit rows.
+- Price fetching is restricted to allow-listed HTTPS domains and refuses non-public addresses.
+- Database and network errors are logged, never shown to the user.
+
+Known limitations are listed in the build guide, including DNS rebinding, self-asserted actor names and self-signed TLS in the Docker MySQL image.
+
+**Reporting a vulnerability:** do not open a public issue. Contact the maintainers privately and include steps to reproduce.
+
+## Contributing
+
+Contributions are welcome. Please follow this workflow so every change is reviewable and traceable.
+
+### 1. Pick or open an issue
+
+Every change starts with a GitHub issue that has a description and acceptance criteria. Comment on the issue to say you are working on it.
+
+### 2. Branch
+
+```bash
+git checkout -b 12-short-description      # issue number first
+```
+
+### 3. Set up and keep the gates green
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+ruff check --fix . && ruff format .
+ruff check . && ruff format --check . && bandit -r src -q && pip-audit && pytest -q
+```
+
+### 4. Commit
+
+Use one focused commit per logical change, with the issue number first:
+
+```bash
+git commit -m "#12 Add budget limits per category"
+```
+
+Format: `#<issue number> <imperative summary>`, in British English, with no full stop.
+
+### 5. Open a pull request
+
+Reference the issue (`Closes #12`) and tick the checklist below.
+
+### Pull request checklist
+
+- [ ] Tests added or updated, and `pytest -q` passes
+- [ ] `ruff check .` and `ruff format --check .` pass
+- [ ] `bandit -r src -q` and `pip-audit` report nothing new
+- [ ] All SQL uses `%s` placeholders, with no string-built queries
+- [ ] New inputs are validated with allow-lists and have sensible limits
+- [ ] Money uses integer pence and `Decimal`, never `float`
+- [ ] No secrets, URLs with tokens or personal data in code, logs, tests or audit rows
+- [ ] New database privileges are the minimum needed, and `sql/002_app_grants.sql` is updated
+- [ ] Documentation and `.env.example` are updated for any new setting
+
+### Code standards
+
+- Current Python (3.11+), type hints on public functions, `from __future__ import annotations`.
+- British English in code comments, messages and documentation. No em-dashes.
+- Raise domain errors from `moneytrack.errors` for expected problems; never leak raw database or network errors to the user.
+- Keep database transactions short and never hold one open during a network call.
+- Schema changes go in a new numbered SQL file, never by editing a released one.
+
+## Troubleshooting
+
+| Problem | Likely cause and fix |
+|---|---|
+| `Configuration error: Missing required environment variable` | `.env` is missing or incomplete. Check `DB_*` values. |
+| `Configuration error: PRICE_ALLOWED_DOMAINS must list at least one domain` | Set `PRICE_ALLOWED_DOMAINS` before using `prices` commands. |
+| `Error: a database error occurred` | Run with `LOG_LEVEL=INFO` and check the log. Common causes: wrong password, user not created with the grants, `REQUIRE SSL` without TLS. |
+| `Host is not in PRICE_ALLOWED_DOMAINS` | Add the retailer's domain to the allow-list. |
+| `Unexpected HTTP status 301` or `302` | Redirects are refused. Use the final canonical URL. |
+| `Price element not found on the page` | The page is JavaScript-rendered or the selector is wrong. Check the selector, or use the retailer's API where terms allow. |
+| Trigger creation fails with error 1419 | Binary logging is on. Ask your DBA to enable `log_bin_trust_function_creators`. |
+| Docker: `db` never becomes healthy | Check `docker compose logs db`. If the volume was created earlier with other passwords, run `docker compose down --volumes` and start again. |
+| Docker: application user missing | Make sure `docker/initdb/02_create_app_user.sh` is executable and the volume was empty on first start. |
+
+## Licence
+
+Untder the MIT Licence.
