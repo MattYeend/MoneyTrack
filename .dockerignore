@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+.env
+.env.*
+data
+tests
+sql
+docker
+__pycache__
+*.egg-info
+.pytest_cache
+.ruff_cache
+build
+*.csv
+*.md

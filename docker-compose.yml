@@ -1,0 +1,67 @@
+name: moneytrack
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MONEYTRACK_DB_PASSWORD: ${MONEYTRACK_DB_PASSWORD:?Set MONEYTRACK_DB_PASSWORD in .env}
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./sql:/sql:ro
+      - ./sql/001_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./docker/initdb/02_create_app_user.sh:/docker-entrypoint-initdb.d/02_create_app_user.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mysqladmin ping -h 127.0.0.1 --user=root --password="$$MYSQL_ROOT_PASSWORD" --silent
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+
+  app:
+    build: .
+    image: moneytrack:0.1.0
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_USER: moneytrack_app
+      DB_PASSWORD: ${MONEYTRACK_DB_PASSWORD:?Set MONEYTRACK_DB_PASSWORD in .env}
+      DB_NAME: moneytrack
+      DB_POOL_SIZE: "5"
+      DB_SSL_DISABLED: "false"
+      MONEYTRACK_ACTOR: ${MONEYTRACK_ACTOR:-docker}
+      PRICE_ALLOWED_DOMAINS: ${PRICE_ALLOWED_DOMAINS:-}
+      PRICE_TIMEOUT_SECONDS: ${PRICE_TIMEOUT_SECONDS:-10}
+      PRICE_MAX_BYTES: ${PRICE_MAX_BYTES:-2000000}
+      LOG_LEVEL: ${LOG_LEVEL:-WARNING}
+    volumes:
+      - ./data:/data:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+      - egress
+
+volumes:
+  db_data:
+
+networks:
+  backend:
+    internal: true   # no route to the internet or the host
+  egress: {}         # outbound access for price checks (app only)

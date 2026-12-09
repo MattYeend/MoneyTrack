@@ -22,3 +22,9 @@ jobs:
       - run: bandit -r src -q
       - run: pip-audit
       - run: pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag moneytrack:ci .
