@@ -75,6 +75,27 @@ def list_budgets(cursor: MySQLCursorAbstract) -> list[Row]:
     return cursor.fetchall()
 
 
+def export_transactions(
+    cursor: MySQLCursorAbstract,
+    start: date | None,
+    end: date | None,
+    limit: int,
+    offset: int,
+) -> list[Row]:
+    """Transactions in id order, optionally limited to ``start <= date < end``."""
+    cursor.execute(
+        "SELECT t.id, t.booked_on, a.name AS account, c.name AS category, "
+        "t.description, t.amount_pence "
+        "FROM transactions t "
+        "JOIN accounts a ON a.id = t.account_id "
+        "LEFT JOIN categories c ON c.id = t.category_id "
+        "WHERE (%s IS NULL OR t.booked_on >= %s) AND (%s IS NULL OR t.booked_on < %s) "
+        "ORDER BY t.booked_on, t.id LIMIT %s OFFSET %s",
+        (start, start, end, end, limit, offset),
+    )
+    return cursor.fetchall()
+
+
 def count_transactions(cursor: MySQLCursorAbstract, account_id: int) -> int:
     cursor.execute(
         "SELECT COUNT(*) AS total FROM transactions WHERE account_id = %s",

@@ -125,6 +125,20 @@ def _budgets(args: argparse.Namespace, who: Principal) -> int:
     return 0
 
 
+def _export_transactions(args: argparse.Namespace, who: Principal) -> int:
+    _print_json(
+        finance.export_transactions(
+            who, Path(args.output), args.month, args.limit, args.offset, args.force
+        )
+    )
+    return 0
+
+
+def _export_report(args: argparse.Namespace, who: Principal) -> int:
+    _print_json(finance.export_report(who, Path(args.output), args.month, args.force))
+    return 0
+
+
 def _transactions(args: argparse.Namespace, who: Principal) -> int:
     _print_json(finance.list_transactions(who, args.limit, args.offset))
     return 0
@@ -333,6 +347,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = fsub.add_parser("budgets", help="List monthly budgets")
     p.set_defaults(handler=_budgets)
+
+    exp = fsub.add_parser("export", help="Export to a private CSV file")
+    esub = exp.add_subparsers(dest="export_kind", required=True)
+
+    p = esub.add_parser("transactions", help="Export transactions")
+    p.add_argument("--output", required=True, help="New file to create (mode 0600)")
+    p.add_argument("--month", help="Only this month, YYYY-MM")
+    p.add_argument("--limit", type=int, default=10_000)
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--force", action="store_true", help="Replace an existing file")
+    p.set_defaults(handler=_export_transactions)
+
+    p = esub.add_parser("report", help="Export the monthly category report")
+    p.add_argument("--output", required=True, help="New file to create (mode 0600)")
+    p.add_argument("--month", required=True, help="YYYY-MM")
+    p.add_argument("--force", action="store_true", help="Replace an existing file")
+    p.set_defaults(handler=_export_report)
 
     p = fsub.add_parser("import", help="Import a bank statement CSV")
     p.add_argument("account")

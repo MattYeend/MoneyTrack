@@ -33,12 +33,26 @@ Built with Python 3.11+ and MySQL 8, following secure coding practice aligned to
 | `finance add-rule` | Categorise any description containing some text |
 | `finance set-budget` | Set or change a category's monthly budget |
 | `finance budgets` | List monthly budgets |
+| `finance export transactions` | Export transactions to a private CSV file (optional `--month`, paging) |
+| `finance export report` | Export the monthly category report to CSV |
 | `finance import` | Import a bank statement CSV (safe to re-run, duplicates are skipped) |
 | `finance apply-rules` | Categorise existing uncategorised transactions |
 | `finance transactions` | List recent transactions as JSON |
 | `finance report` | Income, spend and net for a month, with spend by category, budget, amount left and an `OVER BUDGET` flag |
 
 Money is stored as integer pence and parsed with `Decimal`, never `float`.
+
+### Safe CSV export
+
+```bash
+moneytrack finance export transactions --output ~/tx-2026-12.csv --month 2026-12
+moneytrack finance export report --output ~/report-2026-12.csv --month 2026-12
+```
+
+- Text cells that start with `=`, `+`, `-`, `@`, a tab or a line break are prefixed with a single quote, so a malicious description cannot run as a spreadsheet formula. Amounts are exact decimal strings such as `-23.45` and are not altered.
+- The file is created with mode 0600. An existing file is never overwritten unless you pass `--force`, and symbolic links are refused.
+- At most 50,000 rows per export; use `--limit` and `--offset` to page.
+- Every export is audited (kind, row count and month, never the file path).
 
 ### Price tracker
 

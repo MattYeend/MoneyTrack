@@ -10,6 +10,7 @@ from mysql.connector import Error as MySQLError
 from moneytrack import audit
 from moneytrack.db import get_cursor, is_duplicate_entry
 from moneytrack.errors import DuplicateError, NotFoundError
+from moneytrack.finance import export as csv_export
 from moneytrack.finance import repository
 from moneytrack.finance.csv_import import dedupe_hash, read_statement
 from moneytrack.security import Principal, Role, require
@@ -217,3 +218,81 @@ def monthly_report(principal: Principal, month: str) -> dict[str, Any]:
         "net_pence": income - spent,
         "categories": _category_rows(categories, budgets),
     }
+
+
+def export_transactions(
+    principal: Principal,
+    path: Path,
+    month: str | None = None,
+    limit: int = csv_export.DEFAULT_EXPORT_ROWS,
+    offset: int = 0,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Write transactions to a private CSV file. Text cells are formula-safe."""
+    require(principal, Role.VIEWER)
+    limit, offset = csv_export.check_paging(limit, offset)
+    start = end = None
+    if month is not None:
+        start, end = month_bounds(parse_month(month))
+    with get_cursor() as cursor:
+        rows = repository.export_transactions(cursor, start, end, limit, offset)
+    written = csv_export.write_csv(
+        path,
+        ["date", "account", "category", "description", "amount"],
+        (
+            [
+                row["booked_on"].isoformat(),
+                csv_export.neutralise(row["account"]),
+                csv_export.neutralise(row["category"]),
+                csv_export.neutralise(row["description"]),
+                csv_export.pence_to_decimal(int(row["amount_pence"])),
+            ]
+            for row in rows
+        ),
+        force=force,
+    )
+    _audit_export(principal, "transactions", written, month)
+    return {"rows": written, "file": path.name}
+
+
+def export_report(
+    principal: Principal, path: Path, month: str, force: bool = False
+) -> dict[str, Any]:
+    """Write a monthly category report to a private CSV file."""
+    require(principal, Role.VIEWER)
+    report = monthly_report(principal, month)
+
+    def money(value: int | None) -> str:
+        return "" if value is None else csv_export.pence_to_decimal(value)
+
+    written = csv_export.write_csv(
+        path,
+        ["category", "spent", "transactions", "budget", "remaining", "over_budget"],
+        (
+            [
+                csv_export.neutralise(row["category"]),
+                money(row["spent_pence"]),
+                str(row["transactions"]),
+                money(row["budget_pence"]),
+                money(row["remaining_pence"]),
+                "yes" if row["over_budget"] else "no",
+            ]
+            for row in report["categories"]
+        ),
+        force=force,
+    )
+    _audit_export(principal, "report", written, report["month"])
+    return {"rows": written, "file": path.name}
+
+
+def _audit_export(
+    principal: Principal, kind: str, rows: int, month: str | None
+) -> None:
+    """Record the export after the file exists. The path is deliberately not logged."""
+    with get_cursor() as cursor:
+        audit.record(
+            cursor,
+            principal.username,
+            "EXPORT",
+            {"kind": kind, "rows": rows, "month": month},
+        )
