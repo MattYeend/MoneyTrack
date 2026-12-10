@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import mysql.connector
+from mysql.connector.connection import MySQLConnection
 
 from moneytrack.config import DatabaseConfig
 from moneytrack.sqlscript import split_statements
@@ -12,12 +14,9 @@ from moneytrack.sqlscript import split_statements
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "sql" / "migrations"
 
 
-def migrate(config: DatabaseConfig) -> list[str]:
-    """Apply pending SQL migrations and return their filenames."""
-    if not MIGRATIONS_DIR.is_dir():
-        raise FileNotFoundError(f"Migration directory not found: {MIGRATIONS_DIR}")
-
-    options = {
+def connect_admin(config: DatabaseConfig) -> MySQLConnection:
+    """Connect using administrative database credentials."""
+    options: dict[str, Any] = {
         "host": config.host,
         "port": config.port,
         "user": config.user,
@@ -33,7 +32,15 @@ def migrate(config: DatabaseConfig) -> list[str]:
         options["ssl_ca"] = config.ssl_ca
         options["ssl_verify_cert"] = True
 
-    connection = mysql.connector.connect(**options)
+    return mysql.connector.connect(**options)
+
+
+def migrate(config: DatabaseConfig) -> list[str]:
+    """Apply pending SQL migrations and return their filenames."""
+    if not MIGRATIONS_DIR.is_dir():
+        raise FileNotFoundError(f"Migration directory not found: {MIGRATIONS_DIR}")
+
+    connection = connect_admin(config)
     cursor = connection.cursor()
     applied: list[str] = []
 

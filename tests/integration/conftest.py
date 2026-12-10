@@ -86,6 +86,23 @@ def database(admin_settings: dict[str, Any]) -> dict[str, str]:
     return {"app_password": app_password}
 
 
+def admin_config(
+    settings: dict[str, Any],
+    database: str,
+) -> config.DatabaseConfig:
+    """Build database configuration using administrative credentials."""
+    return config.DatabaseConfig(
+        host=settings["host"],
+        port=settings["port"],
+        user=settings["user"],
+        password=settings["password"],
+        name=database,
+        pool_size=1,
+        ssl_disabled=True,
+        ssl_ca=None,
+    )
+
+
 @pytest.fixture(scope="session")
 def app_environment(
     database: dict[str, str], admin_settings: dict[str, Any]
