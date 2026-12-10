@@ -58,6 +58,3 @@ mysql_root <<SQL
 CREATE USER IF NOT EXISTS 'moneytrack_app'@'%'
     IDENTIFIED BY '${MONEYTRACK_DB_PASSWORD}' REQUIRE SSL;
 SQL
-
-# Grants run last because they name tables that the migrations create.
-sed "s/'localhost'/'%'/g" /sql/002_app_grants.sql | mysql_root

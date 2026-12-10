@@ -6,7 +6,12 @@ import pytest
 
 from moneytrack.sqlscript import split_statements
 
-SCHEMA = Path(__file__).resolve().parents[1] / "sql" / "001_schema.sql"
+SCHEMA = (
+    Path(__file__).resolve().parents[1]
+    / "sql"
+    / "migrations"
+    / "001_initial_schema.sql"
+)
 
 
 def test_splits_plain_statements_and_skips_comments():

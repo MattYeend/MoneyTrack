@@ -1,8 +1,4 @@
-CREATE DATABASE IF NOT EXISTS moneytrack
-    CHARACTER SET utf8mb4
-    COLLATE utf8mb4_0900_ai_ci;
-
-USE moneytrack;
+-- Migration 001: initial schema. The migration runner creates and selects the database.
 
 CREATE TABLE IF NOT EXISTS accounts (
     id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -89,11 +85,15 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 DELIMITER $$
 
+DROP TRIGGER IF EXISTS trg_audit_log_block_update$$
+
 CREATE TRIGGER trg_audit_log_block_update
 BEFORE UPDATE ON audit_log FOR EACH ROW
 BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit_log is immutable';
 END$$
+
+DROP TRIGGER IF EXISTS trg_audit_log_block_delete$$
 
 CREATE TRIGGER trg_audit_log_block_delete
 BEFORE DELETE ON audit_log FOR EACH ROW

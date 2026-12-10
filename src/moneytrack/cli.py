@@ -17,6 +17,7 @@ from typing import Any
 from mysql.connector import Error as MySQLError
 
 from moneytrack import audit, auth, migrations
+from moneytrack import migrations
 from moneytrack.config import ConfigError, load_admin_config
 from moneytrack.errors import (
     AuthenticationError,
@@ -167,6 +168,18 @@ def _prices_list(args: argparse.Namespace, who: Principal) -> int:
 def _prices_remove(args: argparse.Namespace, who: Principal) -> int:
     prices.remove_product(who, args.name)
     _print_json({"removed": args.name})
+    return 0
+
+
+# Administration handlers
+def _admin_migrate(args: argparse.Namespace, actor: str) -> int:
+    applied = migrations.migrate(
+        load_admin_config(),
+        Path(args.directory),
+        Path(args.grants) if args.grants else None,
+        args.app_host,
+    )
+    _print_json({"applied": applied})
     return 0
 
 
@@ -392,6 +405,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = psub.add_parser("remove", help="Stop tracking a product")
     p.add_argument("name")
     p.set_defaults(handler=_prices_remove)
+
+    adm = top.add_parser("admin", help="Administration (uses ADMIN_DB_* credentials)")
+    asub = adm.add_subparsers(dest="command", required=True)
+
+    p = asub.add_parser("migrate", help="Apply pending SQL migrations")
+    p.add_argument("--directory", default="sql/migrations")
+    p.add_argument("--grants", help="Grants script to run after the migrations")
+    p.add_argument(
+        "--app-host", default="localhost", help="Host of the application user"
+    )
+    p.set_defaults(handler=_admin_migrate)
 
     # Audit
     aud = top.add_parser(

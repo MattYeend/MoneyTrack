@@ -96,27 +96,7 @@ python -m pip install --upgrade pip
 pip install -e ".[dev]"
 ```
 
-### 2. Create the database
-
-Run as a MySQL administrator:
-
-```bash
-mysql -u root -p < sql/001_schema.sql
-```
-
-If MySQL rejects trigger creation with error 1419 (binary logging enabled), ask your DBA to enable `log_bin_trust_function_creators`.
-
-Apply the migrations next, before granting access (the grants name tables that the migrations create). `read -rs` waits for you to type the MySQL root password without showing it or saving it in your shell history:
-
-```bash
-read -rs ADMIN_DB_PASSWORD && export ADMIN_DB_PASSWORD
-ADMIN_DB_HOST=localhost ADMIN_DB_USER=root ADMIN_DB_NAME=moneytrack moneytrack admin migrate
-unset ADMIN_DB_PASSWORD
-```
-
-MySQL commits schema changes (DDL) implicitly, so a migration cannot be wrapped in one rollback-able transaction. A migration is recorded only after all of its statements succeed, and a failure names the file. Write migrations so they can safely be re-run after a partial failure (`IF NOT EXISTS`, `DROP ... IF EXISTS`).
-
-### 3. Create the application user
+### 2. Create the application user
 
 Generate a password and keep it out of your shell history:
 
@@ -129,10 +109,32 @@ Then, inside the MySQL prompt:
 
 ```sql
 CREATE USER 'moneytrack_app'@'localhost' IDENTIFIED BY '<paste the password>' REQUIRE SSL;
-source sql/002_app_grants.sql
 ```
 
 The user has no `GRANT ALL`, no DDL rights and only `SELECT` and `INSERT` on the audit log.
+
+### 3. Create the schema and grants
+
+Migrations run as a separate administrative database user, never as the application user.
+
+Set `ADMIN_DB_USER` and `ADMIN_DB_PASSWORD` in `.env` (see step 4), then run:
+
+```bash
+moneytrack admin migrate --grants sql/002_app_grants.sql
+```
+
+The migration runner:
+
+- Creates the database if it does not already exist.
+- Applies numbered migrations from `sql/migrations/` in order.
+- Records each applied migration and its SHA-256 checksum in `schema_migrations`.
+- Applies the application user's least-privilege grants after the migrations.
+
+Subsequent runs only apply new migrations. If an already-applied migration has changed, the runner refuses to continue. Add a new numbered migration file instead of editing a released migration.
+
+If MySQL rejects trigger creation with error 1419 (binary logging enabled), ask your DBA to enable `log_bin_trust_function_creators`.
+
+The administrative database user needs the privileges required to create the database, apply schema changes and manage grants. Keep those credentials separate from the application user's credentials and do not use the administrative account for normal application commands.
 
 ### 4. Configure
 
@@ -143,7 +145,9 @@ chmod 600 .env
 
 Edit `.env` and set at least:
 
-- `DB_PASSWORD`: the password you generated
+- `DB_PASSWORD`: the application user's password
+- `ADMIN_DB_USER`: the administrative database user
+- `ADMIN_DB_PASSWORD`: the administrative database user's password
 - `PRICE_ALLOWED_DOMAINS`: comma-separated retailer domains, for example `shop.example.com`
 
 `.env` is git-ignored. Never commit it.
@@ -229,7 +233,6 @@ moneytrack summary --month 2026-12
 - The email names the product and prices only. It never contains the product URL.
 - If an email cannot be sent, the failure is logged (without secrets), the other products are still checked and the alert is retried on the next check.
 
-
 ### Schedule price checks
 
 Add to `crontab -e` to check every six hours:
@@ -267,13 +270,17 @@ docker compose up -d db
 docker compose ps
 ```
 
-On the first start MySQL creates the schema, applies the migrations and creates the least-privilege application user. Wait until `db` shows as `healthy`.
+On the first start, MySQL creates the database and application user. Wait until `db` shows as `healthy`.
 
-After pulling a new version, apply any new migrations and grants to your existing data (safe to run more than once):
+After the database is healthy, run the migration service:
 
 ```bash
-docker compose exec db bash /docker-entrypoint-initdb.d/02_create_app_user.sh
+docker compose run --rm migrate
 ```
+
+This creates the schema, applies any pending migrations and applies the application user's grants.
+
+Run the same command after pulling a new release that includes additional migrations.
 
 ### 3. Create the first user
 
@@ -401,6 +408,8 @@ All settings come from environment variables (a `.env` file is loaded automatica
 | `DB_POOL_SIZE` | `5` | Connection pool size (1 to 32) |
 | `DB_SSL_DISABLED` | `false` | Set `true` only for local development |
 | `DB_SSL_CA` | empty | Path to a CA certificate; enables certificate verification |
+| `ADMIN_DB_USER` | none (required for `admin`) | Administrative user for migrations; must differ from `DB_USER` |
+| `ADMIN_DB_PASSWORD` | none (required for `admin`) | Password for the administrative user |
 | `MONEYTRACK_USER` | none (required except `admin`) | User name to sign in as |
 | `MONEYTRACK_PASSWORD` | prompt | Password for that user (prompted for when unset in a terminal) |
 | `PRICE_ALLOWED_DOMAINS` | none (required for prices) | Comma-separated domains the fetcher may contact |
@@ -420,17 +429,18 @@ All settings come from environment variables (a `.env` file is loaded automatica
 ```text
 moneytrack/
   .github/workflows/ci.yml       CI: lint, Bandit, pip-audit, tests, Docker build
-  docker/initdb/                 First-start MySQL user creation for Docker
-  sql/001_schema.sql             Tables and audit-log immutability triggers
-  sql/002_app_grants.sql         Least-privilege grants
+  docker/initdb/                 First-start MySQL database and user creation for Docker
+  sql/migrations/                Numbered schema migrations
+  sql/002_app_grants.sql         Least-privilege grants (applied after migrations)
   src/moneytrack/
     config.py                    Environment configuration
     db.py                        TLS connection pool and transactions
+    migrations.py, sqlscript.py  Migration runner and SQL script splitter
     money.py                     Exact pence parsing and formatting
     mailer.py                    TLS-only alert email sender
     validation.py                Allow-list input validation
-    audit.py                     Hash-chained audit log writer and verifier
-    auth.py, security.py         Sign-in, roles and user management
+    audit.py                     Audit-log writer
+    auth.py, security.py          Sign-in, roles and user management
     finance/                     CSV import, repository, service
     prices/                      Hardened fetcher, repository, service
     cli.py                       The `moneytrack` command
@@ -511,7 +521,7 @@ Reference the issue (`Closes #12`) and tick the checklist below.
 - British English in code comments, messages and documentation. No em-dashes.
 - Raise domain errors from `moneytrack.errors` for expected problems; never leak raw database or network errors to the user.
 - Keep database transactions short and never hold one open during a network call.
-- Schema changes go in a new numbered SQL file, never by editing a released one.
+- Schema changes go in a new numbered file in `sql/migrations/` (`NNN_description.sql`), never by editing a released one.
 
 ## Troubleshooting
 

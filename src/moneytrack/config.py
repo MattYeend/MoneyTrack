@@ -10,6 +10,7 @@ from functools import lru_cache
 from dotenv import load_dotenv
 
 MAX_POOL_SIZE = 32
+DATABASE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_]{1,64}")
 DOMAIN_PATTERN = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?")
 ADDRESS_PATTERN = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}")
 SMTP_SECURITY_MODES = ("starttls", "ssl")
@@ -45,6 +46,19 @@ class SmtpConfig:
     sender: str
     recipient: str
     security: str  # "starttls" or "ssl"
+
+
+@dataclass(frozen=True, slots=True)
+class AdminConfig:
+    """Administrative database settings, used only by migrations and backups."""
+
+    host: str
+    port: int
+    user: str
+    password: str = field(repr=False)
+    name: str
+    ssl_disabled: bool
+    ssl_ca: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,4 +168,24 @@ def load_fetch_config() -> FetchConfig:
         timeout_seconds=_as_int("PRICE_TIMEOUT_SECONDS", 10, 1, 60),
         max_bytes=_as_int("PRICE_MAX_BYTES", 2_000_000, 10_000, 10_000_000),
         user_agent=USER_AGENT,
+    )
+
+
+def load_admin_config() -> AdminConfig:
+    """Load administrative settings. The admin user must not be the application user."""
+    load_dotenv()
+    user = _require("ADMIN_DB_USER")
+    if user == os.environ.get("DB_USER", "").strip():
+        raise ConfigError("ADMIN_DB_USER must be different from DB_USER")
+    name = _require("DB_NAME")
+    if not DATABASE_NAME_PATTERN.fullmatch(name):
+        raise ConfigError("DB_NAME may only contain letters, digits and underscores")
+    return AdminConfig(
+        host=_require("DB_HOST"),
+        port=_as_int("DB_PORT", 3306, 1, 65535),
+        user=user,
+        password=_require("ADMIN_DB_PASSWORD"),
+        name=name,
+        ssl_disabled=os.environ.get("DB_SSL_DISABLED", "false").lower() == "true",
+        ssl_ca=os.environ.get("DB_SSL_CA", "").strip() or None,
     )

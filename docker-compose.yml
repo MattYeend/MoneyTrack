@@ -7,11 +7,10 @@ services:
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: moneytrack
       MONEYTRACK_DB_PASSWORD: ${MONEYTRACK_DB_PASSWORD:?Set MONEYTRACK_DB_PASSWORD in .env}
     volumes:
       - db_data:/var/lib/mysql
-      - ./sql:/sql:ro
-      - ./sql/001_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./docker/initdb/02_create_app_user.sh:/docker-entrypoint-initdb.d/02_create_app_user.sh:ro
     healthcheck:
       test:
@@ -25,6 +24,7 @@ services:
       - no-new-privileges:true
     networks:
       - backend
+      - egress
 
   migrate:
     build: .
