@@ -17,7 +17,23 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 
 cleanup() {
-    docker compose --profile tools down --volumes --remove-orphans >/dev/null 2>&1 || true
+    status=$?
+
+    if [[ "${status}" -ne 0 ]]; then
+        echo "Docker Compose status:" >&2
+        docker compose ps >&2 || true
+
+        echo "Docker Compose logs:" >&2
+        docker compose logs --no-color db >&2 || true
+
+        echo "MySQL container inspection:" >&2
+        docker inspect "$(docker compose ps -aq db)" \
+            --format '{{json .State.Health}}' >&2 || true
+    fi
+
+    docker compose --profile tools down \
+        --volumes --remove-orphans >/dev/null 2>&1 || true
+
     rm -f .env
 }
 trap cleanup EXIT
