@@ -104,6 +104,14 @@ mysql -u root -p < sql/001_schema.sql
 
 If MySQL rejects trigger creation with error 1419 (binary logging enabled), ask your DBA to enable `log_bin_trust_function_creators`.
 
+Apply the migrations next, before granting access (the grants name tables that the migrations create). `read -rs` waits for you to type the MySQL root password without showing it or saving it in your shell history:
+
+```bash
+read -rs ADMIN_DB_PASSWORD && export ADMIN_DB_PASSWORD
+ADMIN_DB_HOST=localhost ADMIN_DB_USER=root ADMIN_DB_NAME=moneytrack moneytrack admin migrate
+unset ADMIN_DB_PASSWORD
+```
+
 ### 3. Create the application user
 
 Generate a password and keep it out of your shell history:
@@ -219,7 +227,13 @@ docker compose up -d db
 docker compose ps
 ```
 
-On the first start MySQL creates the schema and the least-privilege application user. Wait until `db` shows as `healthy`.
+On the first start MySQL creates the schema, applies the migrations and creates the least-privilege application user. Wait until `db` shows as `healthy`.
+
+After pulling a new version, apply any new migrations and grants to your existing data (safe to run more than once):
+
+```bash
+docker compose exec db bash /docker-entrypoint-initdb.d/02_create_app_user.sh
+```
 
 ### 3. Build and run commands
 
@@ -451,7 +465,7 @@ Reference the issue (`Closes #12`) and tick the checklist below.
 | `Price element not found on the page` | The page is JavaScript-rendered or the selector is wrong. Check the selector, or use the retailer's API where terms allow. |
 | Trigger creation fails with error 1419 | Binary logging is on. Ask your DBA to enable `log_bin_trust_function_creators`. |
 | Docker: `db` never becomes healthy | Check `docker compose logs db`. If the volume was created earlier with other passwords, run `docker compose down --volumes` and start again. |
-| Docker: application user missing | Make sure `docker/initdb/02_create_app_user.sh` is executable and the volume was empty on first start. |
+| Docker: application user missing, or `command denied` errors | First-start setup did not finish (check `docker compose logs db`). Run `docker compose exec db bash /docker-entrypoint-initdb.d/02_create_app_user.sh`. |
 
 ## Licence
 

@@ -57,6 +57,13 @@ pass "database is healthy"
 docker compose run --rm app finance add-account Smoke >/dev/null
 pass "application can write through the least-privilege user"
 
+docker compose run --rm app audit verify >/dev/null
+pass "audit chain verifies"
+
+docker compose exec -T db bash /docker-entrypoint-initdb.d/02_create_app_user.sh \
+    >/dev/null 2>&1 || fail "database setup script cannot be run a second time"
+pass "database setup script is safe to re-run"
+
 create_user="$(db_sql "SHOW CREATE USER 'moneytrack_app'@'%'")"
 grep -q "REQUIRE SSL" <<<"${create_user}" || fail "application user does not require TLS"
 pass "application user requires TLS"
