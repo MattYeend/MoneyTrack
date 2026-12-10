@@ -59,7 +59,6 @@ Fetching is hardened against server-side request forgery: HTTPS only, a mandator
 
 See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) for how the chain works and how to ship the log.
 
-
 ### Combined view
 
 `moneytrack summary --month 2026-12` prints the monthly spend report followed by the price watchlist.
@@ -112,6 +111,8 @@ read -rs ADMIN_DB_PASSWORD && export ADMIN_DB_PASSWORD
 ADMIN_DB_HOST=localhost ADMIN_DB_USER=root ADMIN_DB_NAME=moneytrack moneytrack admin migrate
 unset ADMIN_DB_PASSWORD
 ```
+
+MySQL commits schema changes (DDL) implicitly, so a migration cannot be wrapped in one rollback-able transaction. A migration is recorded only after all of its statements succeed, and a failure names the file. Write migrations so they can safely be re-run after a partial failure (`IF NOT EXISTS`, `DROP ... IF EXISTS`).
 
 ### 3. Create the application user
 
@@ -172,13 +173,15 @@ moneytrack user set-password bob               # also clears a lock
 moneytrack user deactivate bob
 ```
 
+See [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) for the threat model and ISO 27001 control mapping.
+
 For scheduled jobs, create a dedicated **editor** user and keep its password in a file readable only by the job's account (mode 0600), never on a command line.
 
 ### Personal finance
 
 Statement CSVs need `date`, `description` and `amount` columns (negative amounts are spending):
 
-```
+```csv
 date,description,amount
 2026-12-01,TESCO STORES 1234,-23.45
 2026-12-01,SALARY ACME LTD,2500.00
@@ -231,8 +234,10 @@ Docker Compose runs MySQL and the tool together. MySQL has no published port and
 ```bash
 cp .env.example .env
 chmod 600 .env
-openssl rand -hex 24     # run twice: one value for each password below
+openssl rand -hex 24
 ```
+
+Run twice: one value for each password below.
 
 Edit `.env` and set:
 
@@ -394,7 +399,7 @@ All settings come from environment variables (a `.env` file is loaded automatica
 
 ## Project structure
 
-```
+```text
 moneytrack/
   .github/workflows/ci.yml       CI: lint, Bandit, pip-audit, tests, Docker build
   docker/initdb/                 First-start MySQL user creation for Docker
@@ -505,4 +510,4 @@ Reference the issue (`Closes #12`) and tick the checklist below.
 
 ## Licence
 
-Untder the MIT Licence.
+Under the MIT Licence.
