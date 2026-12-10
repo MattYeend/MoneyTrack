@@ -105,7 +105,7 @@ writable="$(docker compose run --rm --no-deps --entrypoint sh app \
 pass "app root filesystem is read-only"
 
 caps="$(docker compose run --rm --no-deps --entrypoint sh app \
-    -c "awk '/^CapEff/ {print \\$2}' /proc/self/status")"
+    -c "awk '/^CapEff/ {print \$2}' /proc/self/status")"
 [[ "${caps}" == "0000000000000000" ]] || fail "app has capabilities: ${caps}"
 pass "app has no Linux capabilities"
 
