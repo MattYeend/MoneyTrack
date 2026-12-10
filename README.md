@@ -286,7 +286,20 @@ pytest tests/test_fetcher.py -q
 pytest tests/test_services.py::test_check_prices_alert_flags -q
 ```
 
-What the tests cover: exact money handling, CSV limits and line-numbered errors, duplicate-row handling, SQL-injection-shaped input, SSRF defences (private addresses, non-HTTPS URLs, other ports, embedded credentials and non-allow-listed hosts), price extraction and alert logic.
+### Integration tests (real MySQL)
+
+These run the schema, triggers, grants and SQL against a real MySQL server, as the least-privilege application user. They **drop and recreate the `moneytrack` database**, so use a disposable server and opt in explicitly:
+
+```bash
+export MONEYTRACK_TEST_DB_HOST=127.0.0.1
+export MONEYTRACK_TEST_DB_ROOT_PASSWORD='<root password of a disposable server>'
+export MONEYTRACK_TEST_ALLOW_DROP=yes
+pytest -m integration -q
+```
+
+Without those variables the integration tests are skipped, so a plain `pytest -q` still needs no database. CI runs them against a MySQL 8.4 service container.
+
+What the unit tests cover: exact money handling, CSV limits and line-numbered errors, duplicate-row handling, SQL-injection-shaped input, SSRF defences (private addresses, non-HTTPS URLs, other ports, embedded credentials and non-allow-listed hosts), price extraction and alert logic.
 
 CI (GitHub Actions) runs linting, Bandit, `pip-audit`, the tests and a Docker image build on every push and pull request.
 
@@ -329,7 +342,8 @@ moneytrack/
     finance/                     CSV import, repository, service
     prices/                      Hardened fetcher, repository, service
     cli.py                       The `moneytrack` command
-  tests/                         Database-free unit tests
+  tests/                         Unit tests (no database)
+  tests/integration/             Tests against a real MySQL server
   Dockerfile
   docker-compose.yml
   pyproject.toml
