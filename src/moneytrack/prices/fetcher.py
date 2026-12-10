@@ -65,6 +65,7 @@ def resolve_public_addresses(host: str) -> list[str]:
         raise FetchError("Could not resolve host")
     return addresses
 
+
 class PinnedHTTPSAdapter(HTTPAdapter):
     """Connect to a pre-resolved IP address while verifying TLS for the real host.
 
@@ -87,6 +88,7 @@ def _pinned_url(url: str, address: str, port: int | None = None) -> str:
     host = f"[{address}]" if ":" in address else address
     netloc = f"{host}:{port}" if port else host
     return urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
+
 
 def validate_selector(selector: str) -> str:
     """Compile the CSS selector once so mistakes are caught at add time."""
@@ -127,6 +129,7 @@ def _download(
                     raise FetchError("Response is too large")
     return body.decode("utf-8", errors="replace")
 
+
 def fetch_html(url: str, cfg: FetchConfig) -> str:
     host = validate_url(url, cfg.allowed_domains)
     addresses = resolve_public_addresses(host)
@@ -138,6 +141,7 @@ def fetch_html(url: str, cfg: FetchConfig) -> str:
         except requests.RequestException as exc:
             raise FetchError("Request failed") from exc
     raise FetchError("Request failed")
+
 
 def extract_price(html: str, selector: str) -> int:
     soup = BeautifulSoup(html, "html.parser")
