@@ -1,4 +1,3 @@
-
 """Application configuration loaded from the environment."""
 
 from __future__ import annotations
@@ -95,9 +94,7 @@ def _as_int(
         raise ConfigError(f"{name} must be an integer") from exc
 
     if not minimum <= value <= maximum:
-        raise ConfigError(
-            f"{name} must be between {minimum} and {maximum}"
-        )
+        raise ConfigError(f"{name} must be between {minimum} and {maximum}")
 
     return value
 
@@ -114,9 +111,7 @@ def load_config() -> DatabaseConfig:
         password=_require("DB_PASSWORD"),
         name=_require("DB_NAME"),
         pool_size=_as_int("DB_POOL_SIZE", 5, 1, MAX_POOL_SIZE),
-        ssl_disabled=(
-            os.environ.get("DB_SSL_DISABLED", "false").lower() == "true"
-        ),
+        ssl_disabled=(os.environ.get("DB_SSL_DISABLED", "false").lower() == "true"),
         ssl_ca=os.environ.get("DB_SSL_CA", "").strip() or None,
     )
 
@@ -130,10 +125,14 @@ def load_smtp_config() -> SmtpConfig | None:
     if not host:
         return None
 
-    security = os.environ.get(
-        "SMTP_SECURITY",
-        "starttls",
-    ).strip().lower()
+    security = (
+        os.environ.get(
+            "SMTP_SECURITY",
+            "starttls",
+        )
+        .strip()
+        .lower()
+    )
 
     if security not in SMTP_SECURITY_MODES:
         raise ConfigError("SMTP_SECURITY must be starttls or ssl")
@@ -142,9 +141,7 @@ def load_smtp_config() -> SmtpConfig | None:
     password = os.environ.get("SMTP_PASSWORD") or None
 
     if (username is None) != (password is None):
-        raise ConfigError(
-            "SMTP_USERNAME and SMTP_PASSWORD must be set together"
-        )
+        raise ConfigError("SMTP_USERNAME and SMTP_PASSWORD must be set together")
 
     addresses = {}
 
@@ -178,22 +175,14 @@ def load_fetch_config() -> FetchConfig:
 
     raw = os.environ.get("PRICE_ALLOWED_DOMAINS", "")
 
-    domains = frozenset(
-        part.strip().lower()
-        for part in raw.split(",")
-        if part.strip()
-    )
+    domains = frozenset(part.strip().lower() for part in raw.split(",") if part.strip())
 
     if not domains:
-        raise ConfigError(
-            "PRICE_ALLOWED_DOMAINS must list at least one domain"
-        )
+        raise ConfigError("PRICE_ALLOWED_DOMAINS must list at least one domain")
 
     for domain in domains:
         if not DOMAIN_PATTERN.fullmatch(domain):
-            raise ConfigError(
-                f"Invalid domain in PRICE_ALLOWED_DOMAINS: {domain}"
-            )
+            raise ConfigError(f"Invalid domain in PRICE_ALLOWED_DOMAINS: {domain}")
 
     return FetchConfig(
         allowed_domains=domains,
@@ -220,16 +209,12 @@ def load_admin_config() -> AdminConfig:
     user = _require("ADMIN_DB_USER")
 
     if user == os.environ.get("DB_USER", "").strip():
-        raise ConfigError(
-            "ADMIN_DB_USER must be different from DB_USER"
-        )
+        raise ConfigError("ADMIN_DB_USER must be different from DB_USER")
 
     name = _require("DB_NAME")
 
     if not DATABASE_NAME_PATTERN.fullmatch(name):
-        raise ConfigError(
-            "DB_NAME may only contain letters, digits and underscores"
-        )
+        raise ConfigError("DB_NAME may only contain letters, digits and underscores")
 
     return AdminConfig(
         host=_require("DB_HOST"),
@@ -237,8 +222,6 @@ def load_admin_config() -> AdminConfig:
         user=user,
         password=_require("ADMIN_DB_PASSWORD"),
         name=name,
-        ssl_disabled=(
-            os.environ.get("DB_SSL_DISABLED", "false").lower() == "true"
-        ),
+        ssl_disabled=(os.environ.get("DB_SSL_DISABLED", "false").lower() == "true"),
         ssl_ca=os.environ.get("DB_SSL_CA", "").strip() or None,
     )
