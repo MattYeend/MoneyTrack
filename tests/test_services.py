@@ -23,6 +23,7 @@ from moneytrack.validation import month_bounds, parse_month
 EDITOR = Principal("alice", Role.EDITOR)
 VIEWER = Principal("vera", Role.VIEWER)
 
+
 @contextmanager
 def _fake_cursor(cursor):
     yield cursor
@@ -157,7 +158,6 @@ def test_check_prices_records_fetch_failure():
         lambda: finance.add_rule(VIEWER, "Food", "tesco"),
         lambda: finance.import_statement(VIEWER, "Current", Path("x.csv")),
         lambda: finance.apply_rules(VIEWER),
-
         lambda: prices.add_product(VIEWER, "Kettle", "https://shop.example.com/k", "p"),
         lambda: prices.remove_product(VIEWER, "Kettle"),
         lambda: prices.check_prices(VIEWER),

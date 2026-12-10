@@ -142,6 +142,7 @@ def signed_in_admin(app_environment: None, monkeypatch: pytest.MonkeyPatch) -> s
     monkeypatch.setenv("MONEYTRACK_PASSWORD", password)
     return password
 
+
 @pytest.fixture
 def app_cursor(
     admin_settings: dict[str, Any], database: dict[str, str]

@@ -18,6 +18,7 @@ pytestmark = pytest.mark.integration
 EDITOR = Principal("alice", Role.EDITOR)
 ADMIN = Principal("root_admin", Role.ADMIN)
 
+
 @contextlib.contextmanager
 def _immutability_triggers_off(cursor):
     """Simulate a database administrator who bypasses the immutability triggers."""
