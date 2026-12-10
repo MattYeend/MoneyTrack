@@ -76,6 +76,24 @@ def load_config() -> DatabaseConfig:
     )
 
 
+def load_admin_config() -> DatabaseConfig:
+    """Load administrative database credentials."""
+    load_dotenv()
+
+    return DatabaseConfig(
+        host=_require("ADMIN_DB_HOST"),
+        port=_as_int("ADMIN_DB_PORT", 3306, 1, 65535),
+        user=_require("ADMIN_DB_USER"),
+        password=_require("ADMIN_DB_PASSWORD"),
+        name=_require("ADMIN_DB_NAME"),
+        pool_size=_as_int("ADMIN_DB_POOL_SIZE", 1, 1, MAX_POOL_SIZE),
+        ssl_disabled=(
+            os.environ.get("ADMIN_DB_SSL_DISABLED", "false").lower() == "true"
+        ),
+        ssl_ca=os.environ.get("ADMIN_DB_SSL_CA", "").strip() or None,
+    )
+
+
 def load_fetch_config() -> FetchConfig:
     """Load fetcher settings. An allow-list of domains is mandatory."""
     load_dotenv()

@@ -69,6 +69,10 @@ def database(admin_settings: dict[str, Any]) -> dict[str, str]:
     cursor.execute(f"DROP DATABASE IF EXISTS {DATABASE}")
     cursor.execute("DROP USER IF EXISTS %s@%s", (APP_USER, "%"))
     _run_script(cursor, (SQL_DIR / "001_schema.sql").read_text())
+    _run_script(
+        cursor,
+        (SQL_DIR / "migrations" / "002_audit_hash_chain.sql").read_text(),
+    )
     cursor.execute(
         "CREATE USER %s@%s IDENTIFIED BY %s REQUIRE SSL",
         (APP_USER, "%", app_password),
