@@ -1,3 +1,4 @@
+
 name: moneytrack
 
 services:
@@ -22,6 +23,31 @@ services:
       start_period: 40s
     security_opt:
       - no-new-privileges:true
+    networks:
+      - backend
+
+  migrate:
+    build: .
+    image: moneytrack:0.1.0
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ADMIN_DB_HOST: db
+      ADMIN_DB_PORT: "3306"
+      ADMIN_DB_USER: root
+      ADMIN_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      ADMIN_DB_NAME: moneytrack
+      ADMIN_DB_POOL_SIZE: "1"
+      ADMIN_DB_SSL_DISABLED: "true"
+    volumes:
+      - ./sql:/sql:ro
+    command:
+      - admin
+      - migrate
+      - --directory
+      - /sql/migrations
     networks:
       - backend
 
@@ -64,5 +90,5 @@ volumes:
 
 networks:
   backend:
-    internal: true   # no route to the internet or the host
-  egress: {}         # outbound access for price checks (app only)
+    internal: true
+  egress: {}

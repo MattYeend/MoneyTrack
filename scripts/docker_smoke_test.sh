@@ -40,8 +40,8 @@ trap cleanup EXIT
 
 # Run SQL as the MySQL administrator inside the db container (SQL comes from stdin).
 db_sql() {
-    docker compose exec -T db sh -c 
-        'mysql --user=root --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names' 
+    docker compose exec -T db sh -c \
+        'mysql --user=root --password="$MYSQL_ROOT_PASSWORD" --batch --skip-column-names' \
         2>/dev/null <<<"$1"
 }
 
@@ -58,15 +58,17 @@ set -a
 source .env
 set +a
 
+docker compose --profile tools build app migrate
+
 docker compose up -d --wait db
 pass "database is healthy"
 
 docker compose run --rm migrate >/dev/null
 pass "migrations and grants applied by the administrative user"
 
-docker compose run --rm 
-    -e BOOTSTRAP_PASSWORD="${MONEYTRACK_PASSWORD}" 
-    --entrypoint moneytrack migrate admin bootstrap smoke 
+docker compose run --rm \
+    -e BOOTSTRAP_PASSWORD="${MONEYTRACK_PASSWORD}" \
+    --entrypoint moneytrack migrate admin bootstrap smoke \
     --password-env BOOTSTRAP_PASSWORD >/dev/null
 pass "first admin created with the administrative user"
 
@@ -76,7 +78,8 @@ pass "application can write through the least-privilege user"
 docker compose run --rm app audit verify >/dev/null
 pass "audit chain verifies"
 
-docker compose exec -T db bash /docker-entrypoint-initdb.d/02_create_app_user.sh 
+docker compose exec -T db \
+    bash /docker-entrypoint-initdb.d/02_create_app_user.sh \
     >/dev/null 2>&1 || fail "database setup script cannot be run a second time"
 pass "database setup script is safe to re-run"
 
@@ -86,9 +89,9 @@ pass "application user requires TLS"
 
 grants="$(db_sql "SHOW GRANTS FOR 'moneytrack_app'@'%'")"
 grep -q "ALL PRIVILEGES" <<<"${grants}" && fail "application user has ALL PRIVILEGES"
-grep -Eq "\b(CREATE|DROP|ALTER|GRANT OPTION)\b" <<<"${grants}" 
+grep -Eq "\b(CREATE|DROP|ALTER|GRANT OPTION)\b" <<<"${grants}" \
     && fail "application user has schema or grant privileges"
-grep "audit_log" <<<"${grants}" | grep -Eq "UPDATE|DELETE" 
+grep "audit_log" <<<"${grants}" | grep -Eq "UPDATE|DELETE" \
     && fail "application user can modify audit_log"
 pass "grants are least privilege and audit_log is not modifiable"
 
@@ -96,12 +99,12 @@ uid="$(docker compose run --rm --no-deps --entrypoint id app -u)"
 [[ "${uid}" == "10001" ]] || fail "app runs as UID ${uid}, expected 10001"
 pass "app runs as a non-root user"
 
-writable="$(docker compose run --rm --no-deps --entrypoint sh app 
+writable="$(docker compose run --rm --no-deps --entrypoint sh app \
     -c 'touch /probe 2>/dev/null && echo writable || echo readonly')"
 [[ "${writable}" == "readonly" ]] || fail "app root filesystem is writable"
 pass "app root filesystem is read-only"
 
-caps="$(docker compose run --rm --no-deps --entrypoint sh app 
+caps="$(docker compose run --rm --no-deps --entrypoint sh app \
     -c "awk '/^CapEff/ {print \\$2}' /proc/self/status")"
 [[ "${caps}" == "0000000000000000" ]] || fail "app has capabilities: ${caps}"
 pass "app has no Linux capabilities"
@@ -115,8 +118,8 @@ internal="$(docker network inspect "${COMPOSE_PROJECT_NAME}_backend" --format '{
 pass "backend network is internal"
 
 set +e
-docker compose run --rm --no-deps 
-    -e DB_PASSWORD=wrong-password app 
+docker compose run --rm --no-deps \
+    -e DB_PASSWORD=wrong-password app \
     finance transactions >/dev/null 2>&1
 status=$?
 set -e
@@ -124,8 +127,8 @@ set -e
 pass "a wrong database password is refused"
 
 set +e
-docker compose run --rm --no-deps 
-    -e MONEYTRACK_PASSWORD=wrong-password-here app 
+docker compose run --rm --no-deps \
+    -e MONEYTRACK_PASSWORD=wrong-password-here app \
     finance transactions >/dev/null 2>&1
 status=$?
 set -e

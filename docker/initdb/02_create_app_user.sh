@@ -7,7 +7,9 @@
 # The grants file is shared with the non-Docker setup, so 'localhost' is rewritten
 # to '%' for container networking. Access is limited by the internal Docker
 # network, TLS is required, and no port is published to the host.
-set -euo pipefail
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    set -euo pipefail
+fi
 
 : "${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set}"
 : "${MONEYTRACK_DB_PASSWORD:?MONEYTRACK_DB_PASSWORD must be set}"

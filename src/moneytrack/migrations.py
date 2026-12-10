@@ -35,10 +35,15 @@ def connect_admin(config: DatabaseConfig) -> MySQLConnection:
     return mysql.connector.connect(**options)
 
 
-def migrate(config: DatabaseConfig) -> list[str]:
+def migrate(
+    config: DatabaseConfig,
+    directory: Path | None = None,
+) -> list[str]:
     """Apply pending SQL migrations and return their filenames."""
-    if not MIGRATIONS_DIR.is_dir():
-        raise FileNotFoundError(f"Migration directory not found: {MIGRATIONS_DIR}")
+    directory = directory or MIGRATIONS_DIR
+
+    if not directory.is_dir():
+        raise FileNotFoundError(f"Migration directory not found: {directory}")
 
     connection = connect_admin(config)
     cursor = connection.cursor()
@@ -57,7 +62,7 @@ def migrate(config: DatabaseConfig) -> list[str]:
 
         connection.commit()
 
-        for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        for path in sorted(directory.glob("*.sql")):
             cursor.execute(
                 "SELECT filename FROM schema_migrations WHERE filename = %s",
                 (path.name,),
