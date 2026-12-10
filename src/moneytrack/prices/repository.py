@@ -27,7 +27,8 @@ def insert_product(
 
 def get_product(cursor: MySQLCursorAbstract, name: str) -> Row | None:
     cursor.execute(
-        "SELECT id, name, url, css_selector, target_price_pence, active "
+        "SELECT id, name, url, css_selector, target_price_pence, last_alert_pence, "
+        "active "
         "FROM products WHERE name = %s",
         (name,),
     )
@@ -36,7 +37,8 @@ def get_product(cursor: MySQLCursorAbstract, name: str) -> Row | None:
 
 def list_products(cursor: MySQLCursorAbstract, active_only: bool) -> list[Row]:
     cursor.execute(
-        "SELECT id, name, url, css_selector, target_price_pence, active "
+        "SELECT id, name, url, css_selector, target_price_pence, last_alert_pence, "
+        "active "
         "FROM products WHERE active >= %s ORDER BY name",
         (1 if active_only else 0,),
     )
@@ -88,3 +90,12 @@ def watchlist(cursor: MySQLCursorAbstract) -> list[Row]:
         "FROM products p WHERE p.active = 1 ORDER BY p.name"
     )
     return cursor.fetchall()
+
+
+def set_last_alert(
+    cursor: MySQLCursorAbstract, product_id: int, price_pence: int | None
+) -> None:
+    cursor.execute(
+        "UPDATE products SET last_alert_pence = %s WHERE id = %s",
+        (price_pence, product_id),
+    )

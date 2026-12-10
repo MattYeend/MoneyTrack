@@ -220,6 +220,16 @@ To find a selector, open the product page, right-click the price, choose Inspect
 moneytrack summary --month 2026-12
 ```
 
+### Email alerts
+
+`prices check` can email you when a price reaches its target or drops. Set the `SMTP_*` variables in `.env` (see the configuration table); with `SMTP_HOST` empty, alerts are off.
+
+- TLS is always used: STARTTLS (default, port 587) or SMTPS (`SMTP_SECURITY=ssl`, port 465), with the server certificate and host name verified. If a server does not offer STARTTLS, nothing is sent and your password is never sent in clear.
+- You get **one email per distinct price**: while the price stays the same, no repeat. If it rises above your target and falls again, you are told again.
+- The email names the product and prices only. It never contains the product URL.
+- If an email cannot be sent, the failure is logged (without secrets), the other products are still checked and the alert is retried on the next check.
+
+
 ### Schedule price checks
 
 Add to `crontab -e` to check every six hours:
@@ -396,6 +406,11 @@ All settings come from environment variables (a `.env` file is loaded automatica
 | `PRICE_ALLOWED_DOMAINS` | none (required for prices) | Comma-separated domains the fetcher may contact |
 | `PRICE_TIMEOUT_SECONDS` | `10` | Request timeout (1 to 60) |
 | `PRICE_MAX_BYTES` | `2000000` | Maximum response size |
+| `SMTP_HOST` | empty (alerts off) | Mail server for price alerts |
+| `SMTP_PORT` | 587 (465 for `ssl`) | Mail server port |
+| `SMTP_SECURITY` | `starttls` | `starttls` or `ssl`; plain text is not supported |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | none | Set both or neither |
+| `SMTP_FROM`, `SMTP_TO` | none (required with `SMTP_HOST`) | Sender and recipient addresses |
 | `LOG_LEVEL` | `WARNING` | Python logging level |
 | `MYSQL_ROOT_PASSWORD` | none | Docker Compose only |
 | `MONEYTRACK_DB_PASSWORD` | none | Docker Compose only |
@@ -412,6 +427,7 @@ moneytrack/
     config.py                    Environment configuration
     db.py                        TLS connection pool and transactions
     money.py                     Exact pence parsing and formatting
+    mailer.py                    TLS-only alert email sender
     validation.py                Allow-list input validation
     audit.py                     Hash-chained audit log writer and verifier
     auth.py, security.py         Sign-in, roles and user management

@@ -31,3 +31,7 @@ class AuthenticationError(MoneyTrackError):
 
 class PermissionDeniedError(MoneyTrackError):
     """The signed-in user's role does not allow this action."""
+
+
+class MailError(MoneyTrackError):
+    """An alert email could not be built or sent."""

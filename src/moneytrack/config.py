@@ -11,6 +11,8 @@ from dotenv import load_dotenv
 
 MAX_POOL_SIZE = 32
 DOMAIN_PATTERN = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?")
+ADDRESS_PATTERN = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}")
+SMTP_SECURITY_MODES = ("starttls", "ssl")
 USER_AGENT = "MoneyTrack/0.1 (personal price tracker)"
 
 
@@ -30,6 +32,19 @@ class DatabaseConfig:
     pool_size: int
     ssl_disabled: bool
     ssl_ca: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SmtpConfig:
+    """Outgoing mail settings. TLS is mandatory and the password is never shown."""
+
+    host: str
+    port: int
+    username: str | None
+    password: str | None = field(repr=False)
+    sender: str
+    recipient: str
+    security: str  # "starttls" or "ssl"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +88,36 @@ def load_config() -> DatabaseConfig:
         pool_size=_as_int("DB_POOL_SIZE", 5, 1, MAX_POOL_SIZE),
         ssl_disabled=os.environ.get("DB_SSL_DISABLED", "false").lower() == "true",
         ssl_ca=os.environ.get("DB_SSL_CA", "").strip() or None,
+    )
+
+
+def load_smtp_config() -> SmtpConfig | None:
+    """Load mail settings, or return None when SMTP_HOST is unset (alerts disabled)."""
+    load_dotenv()
+    host = os.environ.get("SMTP_HOST", "").strip()
+    if not host:
+        return None
+    security = os.environ.get("SMTP_SECURITY", "starttls").strip().lower()
+    if security not in SMTP_SECURITY_MODES:
+        raise ConfigError("SMTP_SECURITY must be starttls or ssl")
+    username = os.environ.get("SMTP_USERNAME", "").strip() or None
+    password = os.environ.get("SMTP_PASSWORD") or None
+    if (username is None) != (password is None):
+        raise ConfigError("SMTP_USERNAME and SMTP_PASSWORD must be set together")
+    addresses = {}
+    for name in ("SMTP_FROM", "SMTP_TO"):
+        value = _require(name)
+        if not ADDRESS_PATTERN.fullmatch(value):
+            raise ConfigError(f"{name} is not a valid email address")
+        addresses[name] = value
+    return SmtpConfig(
+        host=host,
+        port=_as_int("SMTP_PORT", 587 if security == "starttls" else 465, 1, 65535),
+        username=username,
+        password=password,
+        sender=addresses["SMTP_FROM"],
+        recipient=addresses["SMTP_TO"],
+        security=security,
     )
 
 
