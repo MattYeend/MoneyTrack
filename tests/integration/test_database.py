@@ -204,5 +204,12 @@ def test_monthly_report_matches_database(app_environment, root_cursor):
     assert report["spent_pence"] == 2345
     assert report["net_pence"] == 247655
     assert report["categories"] == [
-        {"category": "Groceries", "spent_pence": 2345, "transactions": 1}
+        {
+            "category": "Groceries",
+            "spent_pence": 2345,
+            "transactions": 1,
+            "budget_pence": None,
+            "remaining_pence": None,
+            "over_budget": False,
+        }
     ]

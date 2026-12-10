@@ -58,11 +58,22 @@ def _print_report(report: dict[str, Any]) -> None:
     print(f"Net:    {format_pence(report['net_pence'])}")
 
     for row in report["categories"]:
-        print(
+        line = (
             f"  {row['category']:<24} "
             f"{format_pence(row['spent_pence']):>12}"
             f"  ({row['transactions']} transactions)"
         )
+
+        if row["budget_pence"] is not None:
+            line += (
+                f"  budget {format_pence(row['budget_pence'])}"
+                f", left {format_pence(row['remaining_pence'])}"
+            )
+
+            if row["over_budget"]:
+                line += "  OVER BUDGET"
+
+        print(line)
 
 
 def _current_month() -> str:
@@ -100,6 +111,17 @@ def _import(args: argparse.Namespace, who: Principal) -> int:
 
 def _apply_rules(args: argparse.Namespace, who: Principal) -> int:
     _print_json({"categorised": finance.apply_rules(who)})
+    return 0
+
+
+def _set_budget(args: argparse.Namespace, who: Principal) -> int:
+    finance.set_budget(who, args.category, args.amount)
+    _print_json({"category": args.category, "monthly_pence": args.amount})
+    return 0
+
+
+def _budgets(args: argparse.Namespace, who: Principal) -> int:
+    _print_json(finance.list_budgets(who))
     return 0
 
 
@@ -294,6 +316,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("category")
     p.add_argument("pattern")
     p.set_defaults(handler=_add_rule)
+
+    p = fsub.add_parser(
+        "set-budget",
+        help="Set or change a category's monthly budget",
+    )
+    p.add_argument("category")
+    p.add_argument(
+        "amount",
+        type=_pence_arg,
+        help="Pounds, for example 250.00",
+    )
+    p.set_defaults(handler=_set_budget)
+
+    p = fsub.add_parser(
+        "budgets",
+        help="List monthly budgets",
+    )
+    p.set_defaults(handler=_budgets)
 
     p = fsub.add_parser("import", help="Import a bank statement CSV")
     p.add_argument("account")

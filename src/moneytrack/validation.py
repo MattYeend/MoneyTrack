@@ -14,6 +14,7 @@ CURRENCY_PATTERN = re.compile(r"[A-Z]{3}")
 ALLOWED_DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y")
 MAX_PAGE_SIZE = 200
 MAX_PRICE_PENCE = 4_000_000_000  # below the INT UNSIGNED maximum
+MAX_BUDGET_PENCE = 1_000_000_000_00  # £1,000,000,000 per month
 
 
 def _check(pattern: re.Pattern[str], value: str, message: str) -> str:
@@ -54,6 +55,14 @@ def validate_currency(value: str) -> str:
 def validate_price_pence(value: int) -> int:
     if not 0 < value <= MAX_PRICE_PENCE:
         raise ValidationError("Price must be greater than zero and below £40,000,000")
+    return value
+
+
+def validate_budget_pence(value: int) -> int:
+    if not 0 < value <= MAX_BUDGET_PENCE:
+        raise ValidationError(
+            "Budget must be greater than zero and at most £1,000,000,000"
+        )
     return value
 
 

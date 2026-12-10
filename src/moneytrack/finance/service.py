@@ -16,6 +16,7 @@ from moneytrack.security import Principal, Role, require
 from moneytrack.validation import (
     month_bounds,
     parse_month,
+    validate_budget_pence,
     validate_currency,
     validate_name,
     validate_paging,
@@ -152,12 +153,60 @@ def list_transactions(
         return repository.list_transactions(cursor, limit, offset)
 
 
+def set_budget(principal: Principal, category_name: str, monthly_pence: int) -> None:
+    require(principal, Role.EDITOR)
+    category_name = validate_name(category_name, "Category name")
+    monthly_pence = validate_budget_pence(monthly_pence)
+    with get_cursor() as cursor:
+        category_id = repository.get_category_id(cursor, category_name)
+        if category_id is None:
+            raise NotFoundError(f"No category named {category_name}")
+        repository.upsert_budget(cursor, category_id, monthly_pence)
+        audit.record(
+            cursor,
+            principal.username,
+            "BUDGET_SET",
+            {"category": category_name, "monthly_pence": monthly_pence},
+        )
+
+def list_budgets(principal: Principal) -> list[Row]:
+    require(principal, Role.VIEWER)
+    with get_cursor() as cursor:
+        return [
+            {"category": row["category"], "budget_pence": int(row["budget_pence"])}
+            for row in repository.list_budgets(cursor)
+        ]
+
+
+def _category_rows(spend: list[Row], budgets: list[Row]) -> list[dict[str, Any]]:
+    """Merge spending with budgets. Budgeted categories with no spend still appear."""
+    budget_by_name = {row["category"]: int(row["budget_pence"]) for row in budgets}
+    rows: dict[str, dict[str, Any]] = {}
+    for row in spend:
+        rows[row["category"]] = {
+            "category": row["category"],
+            "spent_pence": int(row["spent_pence"]),
+            "transactions": int(row["transactions"]),
+        }
+    for name in budget_by_name:
+        rows.setdefault(name, {"category": name, "spent_pence": 0, "transactions": 0})
+    merged = []
+    for name, row in rows.items():
+        budget = budget_by_name.get(name)
+        row["budget_pence"] = budget
+        row["remaining_pence"] = None if budget is None else budget - row["spent_pence"]
+        row["over_budget"] = budget is not None and row["spent_pence"] > budget
+        merged.append(row)
+    return sorted(merged, key=lambda r: (-r["spent_pence"], r["category"]))
+
+
 def monthly_report(principal: Principal, month: str) -> dict[str, Any]:
     require(principal, Role.VIEWER)
     start, end = month_bounds(parse_month(month))
     with get_cursor() as cursor:
         totals = repository.month_totals(cursor, start, end)
         categories = repository.spend_by_category(cursor, start, end)
+        budgets = repository.list_budgets(cursor)
     income = int(totals["income_pence"])
     spent = int(totals["spent_pence"])
     return {
@@ -165,12 +214,5 @@ def monthly_report(principal: Principal, month: str) -> dict[str, Any]:
         "income_pence": income,
         "spent_pence": spent,
         "net_pence": income - spent,
-        "categories": [
-            {
-                "category": row["category"],
-                "spent_pence": int(row["spent_pence"]),
-                "transactions": int(row["transactions"]),
-            }
-            for row in categories
-        ],
+        "categories": _category_rows(categories, budgets),
     }

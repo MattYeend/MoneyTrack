@@ -82,8 +82,9 @@ def test_match_category_prefers_first_rule():
 def test_monthly_report_totals():
     cursor = MagicMock()
     cursor.fetchone.return_value = {"income_pence": 250000, "spent_pence": 2345}
-    cursor.fetchall.return_value = [
-        {"category": "Groceries", "spent_pence": 2345, "transactions": 1}
+    cursor.fetchall.side_effect = [
+        [{"category": "Groceries", "spent_pence": 2345, "transactions": 1}],
+        [],  # no budgets
     ]
     with _patched("moneytrack.finance.service", cursor):
         report = finance.monthly_report(VIEWER, "2026-12")
@@ -177,6 +178,6 @@ def test_viewer_cannot_change_anything(call):
 def test_viewer_can_read_reports():
     cursor = MagicMock()
     cursor.fetchone.return_value = {"income_pence": 0, "spent_pence": 0}
-    cursor.fetchall.return_value = []
+    cursor.fetchall.side_effect = [[], []]
     with _patched("moneytrack.finance.service", cursor):
         assert finance.monthly_report(VIEWER, "2026-12")["net_pence"] == 0

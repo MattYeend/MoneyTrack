@@ -31,10 +31,12 @@ Built with Python 3.11+ and MySQL 8, following secure coding practice aligned to
 | `finance add-account` | Create an account such as "Current account" |
 | `finance add-category` | Create a spending category |
 | `finance add-rule` | Categorise any description containing some text |
+| `finance set-budget` | Set or change a category's monthly budget |
+| `finance budgets` | List monthly budgets |
 | `finance import` | Import a bank statement CSV (safe to re-run, duplicates are skipped) |
 | `finance apply-rules` | Categorise existing uncategorised transactions |
 | `finance transactions` | List recent transactions as JSON |
-| `finance report` | Income, spend and net for a month, with spend by category |
+| `finance report` | Income, spend and net for a month, with spend by category, budget, amount left and an `OVER BUDGET` flag |
 
 Money is stored as integer pence and parsed with `Decimal`, never `float`.
 
@@ -193,6 +195,7 @@ moneytrack finance add-category Groceries
 moneytrack finance add-rule Groceries tesco
 moneytrack finance import "Current account" statement.csv --date-format "%Y-%m-%d"
 moneytrack finance apply-rules
+moneytrack finance set-budget Groceries 300.00
 moneytrack finance transactions --limit 20
 moneytrack finance report --month 2026-12
 ```

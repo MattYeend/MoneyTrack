@@ -24,6 +24,7 @@ APP_USER = "moneytrack_app"
 DATABASE = "moneytrack"
 TABLES = (
     "audit_log",
+    "budgets",
     "price_history",
     "products",
     "transactions",

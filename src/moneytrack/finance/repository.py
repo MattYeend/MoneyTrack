@@ -57,6 +57,24 @@ def list_rules(cursor: MySQLCursorAbstract) -> list[Row]:
     return cursor.fetchall()
 
 
+def upsert_budget(
+    cursor: MySQLCursorAbstract, category_id: int, monthly_pence: int
+) -> None:
+    cursor.execute(
+        "INSERT INTO budgets (category_id, monthly_pence) VALUES (%s, %s) AS new "
+        "ON DUPLICATE KEY UPDATE monthly_pence = new.monthly_pence",
+        (category_id, monthly_pence),
+    )
+
+
+def list_budgets(cursor: MySQLCursorAbstract) -> list[Row]:
+    cursor.execute(
+        "SELECT c.name AS category, b.monthly_pence AS budget_pence "
+        "FROM budgets b JOIN categories c ON c.id = b.category_id ORDER BY c.name"
+    )
+    return cursor.fetchall()
+
+
 def count_transactions(cursor: MySQLCursorAbstract, account_id: int) -> int:
     cursor.execute(
         "SELECT COUNT(*) AS total FROM transactions WHERE account_id = %s",
