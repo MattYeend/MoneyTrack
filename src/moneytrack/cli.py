@@ -17,7 +17,6 @@ from typing import Any
 from mysql.connector import Error as MySQLError
 
 from moneytrack import audit, auth, migrations
-from moneytrack import migrations
 from moneytrack.config import ConfigError, load_admin_config
 from moneytrack.errors import (
     AuthenticationError,
@@ -172,7 +171,7 @@ def _prices_remove(args: argparse.Namespace, who: Principal) -> int:
 
 
 # Administration handlers
-def _admin_migrate(args: argparse.Namespace, actor: str) -> int:
+def _admin_migrate(args: argparse.Namespace, who: None) -> int:
     applied = migrations.migrate(
         load_admin_config(),
         Path(args.directory),
@@ -180,6 +179,16 @@ def _admin_migrate(args: argparse.Namespace, actor: str) -> int:
         args.app_host,
     )
     _print_json({"applied": applied})
+    return 0
+
+
+def _admin_bootstrap(args: argparse.Namespace, who: None) -> int:
+    auth.bootstrap_admin(
+        load_admin_config(),
+        args.username,
+        _read_new_password(args),
+    )
+    _print_json({"admin_created": args.username})
     return 0
 
 
@@ -274,26 +283,6 @@ def _user_set_password(args: argparse.Namespace, who: Principal) -> int:
     return 0
 
 
-# Administration handlers
-def _admin_migrate(args: argparse.Namespace, who: None) -> int:
-    applied = migrations.migrate(
-        load_admin_config(),
-        Path(args.directory),
-    )
-    _print_json({"applied": applied})
-    return 0
-
-
-def _admin_bootstrap(args: argparse.Namespace, who: None) -> int:
-    auth.bootstrap_admin(
-        load_admin_config(),
-        args.username,
-        _read_new_password(args),
-    )
-    _print_json({"admin_created": args.username})
-    return 0
-
-
 def _add_password_source(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--password-env",
@@ -342,10 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(handler=_set_budget)
 
-    p = fsub.add_parser(
-        "budgets",
-        help="List monthly budgets",
-    )
+    p = fsub.add_parser("budgets", help="List monthly budgets")
     p.set_defaults(handler=_budgets)
 
     p = fsub.add_parser("import", help="Import a bank statement CSV")
@@ -406,16 +392,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.set_defaults(handler=_prices_remove)
 
-    adm = top.add_parser("admin", help="Administration (uses ADMIN_DB_* credentials)")
+    # Administration
+    adm = top.add_parser(
+        "admin",
+        help="Administration (uses ADMIN_DB_* credentials)",
+    )
     asub = adm.add_subparsers(dest="command", required=True)
 
     p = asub.add_parser("migrate", help="Apply pending SQL migrations")
     p.add_argument("--directory", default="sql/migrations")
     p.add_argument("--grants", help="Grants script to run after the migrations")
     p.add_argument(
-        "--app-host", default="localhost", help="Host of the application user"
+        "--app-host",
+        default="localhost",
+        help="Host of the application user",
     )
     p.set_defaults(handler=_admin_migrate)
+
+    p = asub.add_parser(
+        "bootstrap",
+        help="Create the first admin user",
+    )
+    p.add_argument("username")
+    _add_password_source(p)
+    p.set_defaults(handler=_admin_bootstrap)
 
     # Audit
     aud = top.add_parser(
@@ -469,29 +469,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("username")
     _add_password_source(p)
     p.set_defaults(handler=_user_set_password)
-
-    # Administration
-    adm = top.add_parser(
-        "admin",
-        help="Administration (uses ADMIN_DB_* credentials)",
-    )
-    asub = adm.add_subparsers(dest="command", required=True)
-
-    p = asub.add_parser("migrate", help="Run database migrations")
-    p.add_argument(
-        "--directory",
-        default="migrations",
-        help="Directory containing migration files",
-    )
-    p.set_defaults(handler=_admin_migrate)
-
-    p = asub.add_parser(
-        "bootstrap",
-        help="Create the first admin user",
-    )
-    p.add_argument("username")
-    _add_password_source(p)
-    p.set_defaults(handler=_admin_bootstrap)
 
     # Summary
     summary = top.add_parser(
