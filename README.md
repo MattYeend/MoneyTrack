@@ -299,6 +299,14 @@ pytest -m integration -q
 
 Without those variables the integration tests are skipped, so a plain `pytest -q` still needs no database. CI runs them against a MySQL 8.4 service container.
 
+### Docker smoke test
+
+```bash
+./scripts/docker_smoke_test.sh
+```
+
+Run it in a clean checkout with Docker available (it refuses to run if a `.env` file already exists). It starts the stack with throwaway passwords, then checks that the database is healthy and the application can write, the application user requires TLS and has least-privilege grants, the container runs as UID 10001 with a read-only filesystem and no capabilities, MySQL publishes no port, the backend network is internal and a wrong password is refused. It always removes its containers and volumes. CI runs it on every push.
+
 What the unit tests cover: exact money handling, CSV limits and line-numbered errors, duplicate-row handling, SQL-injection-shaped input, SSRF defences (private addresses, non-HTTPS URLs, other ports, embedded credentials and non-allow-listed hosts), price extraction and alert logic.
 
 CI (GitHub Actions) runs linting, Bandit, `pip-audit`, the tests and a Docker image build on every push and pull request.
