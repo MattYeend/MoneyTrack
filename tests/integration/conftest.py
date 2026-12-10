@@ -15,9 +15,9 @@ from typing import Any
 import mysql.connector
 import pytest
 
-from moneytrack import auth, config, db, migrations
-from moneytrack.sqlscript import split_statements
+from moneytrack import auth, config, db
 from moneytrack.security import Principal, Role
+from moneytrack.sqlscript import split_statements
 
 SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
 APP_USER = "moneytrack_app"

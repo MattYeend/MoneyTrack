@@ -19,14 +19,14 @@ from moneytrack.errors import (
 )
 from moneytrack.security import Principal, Role, require
 
-PASSWORD = "correct horse battery"
+CREDENTIAL = "correct horse battery"
 ADMIN = Principal("root_admin", Role.ADMIN)
 EDITOR = Principal("alice", Role.EDITOR)
 
 
 @pytest.fixture(scope="module")
 def stored_hash():
-    return auth.hash_password(PASSWORD)
+    return auth.hash_password(CREDENTIAL)
 
 
 def _user(stored_hash, **overrides):
@@ -95,10 +95,10 @@ def test_password_equal_to_username_rejected_case_insensitively():
 
 
 def test_hash_is_argon2id_and_salted():
-    first, second = auth.hash_password(PASSWORD), auth.hash_password(PASSWORD)
+    first, second = auth.hash_password(CREDENTIAL), auth.hash_password(CREDENTIAL)
     assert first.startswith("$argon2id$")
     assert first != second
-    assert PASSWORD not in first
+    assert CREDENTIAL not in first
 
 
 # Login
@@ -107,7 +107,7 @@ def test_hash_is_argon2id_and_salted():
 def test_successful_login(world, stored_hash):
     repo, audit_mock = world
     repo.get_user_for_update.return_value = _user(stored_hash)
-    principal = auth.authenticate("alice", PASSWORD)
+    principal = auth.authenticate("alice", CREDENTIAL)
     assert principal == Principal("alice", Role.EDITOR)
     repo.record_success.assert_called_once()
     assert _actions(audit_mock) == ["LOGIN_SUCCESS"]
@@ -139,7 +139,7 @@ def test_locked_account_refuses_even_the_correct_password(world, stored_hash):
     future = auth._utc_now() + timedelta(minutes=5)
     repo.get_user_for_update.return_value = _user(stored_hash, locked_until=future)
     with pytest.raises(AuthenticationError):
-        auth.authenticate("alice", PASSWORD)
+        auth.authenticate("alice", CREDENTIAL)
     repo.record_success.assert_not_called()
     repo.record_failure.assert_not_called()
     assert _actions(audit_mock) == ["LOGIN_BLOCKED"]
@@ -149,16 +149,16 @@ def test_expired_lock_allows_login(world, stored_hash):
     repo, _ = world
     past = auth._utc_now() - timedelta(minutes=1)
     repo.get_user_for_update.return_value = _user(stored_hash, locked_until=past)
-    assert auth.authenticate("alice", PASSWORD).username == "alice"
+    assert auth.authenticate("alice", CREDENTIAL).username == "alice"
 
 
 @pytest.mark.parametrize(
     ("username", "user_row", "password"),
     [
-        ("nobody", None, PASSWORD),
-        ("alice", "inactive", PASSWORD),
+        ("nobody", None, CREDENTIAL),
+        ("alice", "inactive", CREDENTIAL),
         ("alice", "ok", "x" * 500),
-        ("x'; DROP TABLE users;--", None, PASSWORD),
+        ("x'; DROP TABLE users;--", None, CREDENTIAL),
     ],
 )
 def test_every_failure_gives_the_same_message(
@@ -180,7 +180,7 @@ def test_every_failure_gives_the_same_message(
 def test_injection_shaped_username_never_reaches_the_database(world):
     repo, audit_mock = world
     with pytest.raises(AuthenticationError):
-        auth.authenticate("x'; DROP TABLE users;--", PASSWORD)
+        auth.authenticate("x'; DROP TABLE users;--", CREDENTIAL)
     repo.get_user_for_update.assert_not_called()
     assert audit_mock.record.call_args.args[1] == "unknown"
 
@@ -200,10 +200,10 @@ def test_password_is_never_written_to_the_audit_log(world, stored_hash):
 def test_only_admins_manage_users(world, role):
     who = Principal("someone", role)
     for call in (
-        lambda: auth.add_user(who, "bob", PASSWORD, "viewer"),
+        lambda: auth.add_user(who, "bob", CREDENTIAL, "viewer"),
         lambda: auth.list_users(who),
         lambda: auth.deactivate_user(who, "bob"),
-        lambda: auth.set_password(who, "bob", PASSWORD),
+        lambda: auth.set_password(who, "bob", CREDENTIAL),
     ):
         with pytest.raises(PermissionDeniedError):
             call()
@@ -212,10 +212,10 @@ def test_only_admins_manage_users(world, role):
 def test_add_user_stores_only_a_hash(world):
     repo, audit_mock = world
     repo.insert_user.return_value = 9
-    assert auth.add_user(ADMIN, "bob", PASSWORD, "Viewer") == 9
+    assert auth.add_user(ADMIN, "bob", CREDENTIAL, "Viewer") == 9
     _, username, stored, role = repo.insert_user.call_args.args
     assert (username, role) == ("bob", "viewer")
-    assert stored.startswith("$argon2id$") and PASSWORD not in stored
+    assert stored.startswith("$argon2id$") and CREDENTIAL not in stored
     assert _actions(audit_mock) == ["USER_ADD"]
 
 
@@ -230,7 +230,7 @@ def test_add_user_duplicate(world):
     repo, _ = world
     repo.insert_user.side_effect = errors.IntegrityError(msg="dup", errno=1062)
     with pytest.raises(DuplicateError):
-        auth.add_user(ADMIN, "bob", PASSWORD, "viewer")
+        auth.add_user(ADMIN, "bob", CREDENTIAL, "viewer")
 
 
 def test_cannot_deactivate_yourself(world):
@@ -266,7 +266,7 @@ def test_set_password_unknown_user(world):
     repo, _ = world
     repo.set_password_hash.return_value = 0
     with pytest.raises(NotFoundError):
-        auth.set_password(ADMIN, "ghost", PASSWORD)
+        auth.set_password(ADMIN, "ghost", CREDENTIAL)
 
 
 def test_bootstrap_refuses_when_users_exist():
@@ -278,6 +278,6 @@ def test_bootstrap_refuses_when_users_exist():
     ):
         repo.count_users.return_value = 1
         with pytest.raises(ValidationError, match="Users already exist"):
-            auth.bootstrap_admin(MagicMock(name="x", user="root"), "carol", PASSWORD)
+            auth.bootstrap_admin(MagicMock(name="x", user="root"), "carol", CREDENTIAL)
     conn.rollback.assert_called_once()
     repo.insert_user.assert_not_called()
