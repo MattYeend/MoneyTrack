@@ -1,4 +1,3 @@
-
 """Command line interface for MoneyTrack."""
 
 from __future__ import annotations
@@ -297,9 +296,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     level_name = os.environ.get("LOG_LEVEL", "WARNING").upper()
-    logging.basicConfig(
-        level=getattr(logging, level_name, logging.WARNING)
-    )
+    logging.basicConfig(level=getattr(logging, level_name, logging.WARNING))
 
     args = build_parser().parse_args(argv)
     actor = os.environ.get("MONEYTRACK_ACTOR") or getpass.getuser()
