@@ -169,6 +169,7 @@ def set_budget(principal: Principal, category_name: str, monthly_pence: int) -> 
             {"category": category_name, "monthly_pence": monthly_pence},
         )
 
+
 def list_budgets(principal: Principal) -> list[Row]:
     require(principal, Role.VIEWER)
     with get_cursor() as cursor:
