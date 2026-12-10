@@ -68,21 +68,27 @@ def database(admin_settings: dict[str, Any]) -> dict[str, str]:
     app_password = secrets.token_hex(16)
     conn = _connect(admin_settings)
     cursor = conn.cursor()
+
     cursor.execute(f"DROP DATABASE IF EXISTS {DATABASE}")
     cursor.execute("DROP USER IF EXISTS %s@%s", (APP_USER, "%"))
+
     _run_script(cursor, (SQL_DIR / "001_schema.sql").read_text())
-    _run_script(
-        cursor,
-        (SQL_DIR / "migrations" / "002_audit_hash_chain.sql").read_text(),
-    )
+
+    migrations_dir = SQL_DIR / "migrations"
+    for migration in sorted(migrations_dir.glob("*.sql")):
+        _run_script(cursor, migration.read_text())
+
     cursor.execute(
         "CREATE USER %s@%s IDENTIFIED BY %s REQUIRE SSL",
         (APP_USER, "%", app_password),
     )
+
     grants = (SQL_DIR / "002_app_grants.sql").read_text().replace("'localhost'", "'%'")
     _run_script(cursor, grants)
+
     cursor.close()
     conn.close()
+
     return {"app_password": app_password}
 
 
