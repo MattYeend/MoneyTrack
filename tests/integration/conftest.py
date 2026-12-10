@@ -109,6 +109,9 @@ def clean_tables(database: dict[str, str], admin_settings: dict[str, Any]) -> No
     for table in TABLES:
         cursor.execute(f"TRUNCATE TABLE {table}")
     cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
+    cursor.execute(
+        "UPDATE audit_chain_head SET last_hash = REPEAT('0', 64), last_id = 0"
+    )
     cursor.close()
     conn.close()
 

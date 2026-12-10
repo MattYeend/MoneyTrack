@@ -50,6 +50,16 @@ Money is stored as integer pence and parsed with `Decimal`, never `float`.
 
 Fetching is hardened against server-side request forgery: HTTPS only, a mandatory domain allow-list, private and loopback addresses blocked, no redirects and a response size cap.
 
+### Audit log
+
+| Command | Purpose |
+|---|---|
+| `audit verify` | Check the tamper-evident hash chain (exit code 5 if altered) |
+| `audit export` | Print chained audit rows as JSON lines, for shipping to a write-once store |
+
+See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) for how the chain works and how to ship the log.
+
+
 ### Combined view
 
 `moneytrack summary --month 2026-12` prints the monthly spend report followed by the price watchlist.
@@ -63,6 +73,7 @@ Fetching is hardened against server-side request forgery: HTTPS only, a mandator
 | 2 | Configuration error |
 | 3 | Database error (details are in the log) |
 | 4 | One or more price checks failed |
+| 5 | `audit verify` found tampering in the audit log |
 
 ## Requirements
 
@@ -363,7 +374,7 @@ The code follows three layers: the CLI calls a service layer (validation and bus
 
 - All SQL is parameterised; inputs are validated against strict allow-lists.
 - Credentials come from the environment only and never appear in `repr` output, logs or audit rows.
-- The database user has no DDL rights and cannot modify or delete audit rows.
+- The database user has no DDL rights and cannot modify or delete audit rows. The audit log is also hash-chained, so changes made with administrator access are detected by `moneytrack audit verify`.
 - Price fetching is restricted to allow-listed HTTPS domains and refuses non-public addresses. The host is resolved once and the connection is pinned to that checked IP address (TLS is still verified against the real hostname), which defeats DNS rebinding.
 - Database and network errors are logged, never shown to the user.
 

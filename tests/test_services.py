@@ -56,7 +56,10 @@ def test_import_counts_skipped_duplicates(tmp_path):
     cursor = MagicMock()
     cursor.fetchall.return_value = []
     cursor.fetchone.side_effect = [{"id": 1}, {"total": 0}, {"total": 1}]
-    with _patched("moneytrack.finance.service", cursor):
+    with (
+        _patched("moneytrack.finance.service", cursor),
+        patch("moneytrack.finance.service.audit"),
+    ):
         result = finance.import_statement("alice", "Current", path)
     assert result == {"rows": 2, "imported": 1, "skipped_duplicates": 1}
 

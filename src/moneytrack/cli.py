@@ -1,3 +1,4 @@
+
 """Command line interface for MoneyTrack."""
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ from typing import Any
 
 from mysql.connector import Error as MySQLError
 
-from moneytrack.config import ConfigError
+from moneytrack import audit, migrations
+from moneytrack.config import ConfigError, load_admin_config
 from moneytrack.errors import MoneyTrackError
 from moneytrack.finance import service as finance
 from moneytrack.money import format_pence, parse_pence
@@ -25,6 +27,8 @@ from moneytrack.prices import service as prices
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[argparse.Namespace, str], int]
+
+EXIT_TAMPERING = 5
 
 
 def _pence_arg(raw: str) -> int:
@@ -43,9 +47,11 @@ def _print_report(report: dict[str, Any]) -> None:
     print(f"Income: {format_pence(report['income_pence'])}")
     print(f"Spent:  {format_pence(report['spent_pence'])}")
     print(f"Net:    {format_pence(report['net_pence'])}")
+
     for row in report["categories"]:
         print(
-            f"  {row['category']:<24} {format_pence(row['spent_pence']):>12}"
+            f"  {row['category']:<24} "
+            f"{format_pence(row['spent_pence']):>12}"
             f"  ({row['transactions']} transactions)"
         )
 
@@ -73,7 +79,12 @@ def _add_rule(args: argparse.Namespace, actor: str) -> int:
 
 def _import(args: argparse.Namespace, actor: str) -> int:
     _print_json(
-        finance.import_statement(actor, args.account, Path(args.file), args.date_format)
+        finance.import_statement(
+            actor,
+            args.account,
+            Path(args.file),
+            args.date_format,
+        )
     )
     return 0
 
@@ -96,7 +107,11 @@ def _report(args: argparse.Namespace, actor: str) -> int:
 # Price handlers
 def _prices_add(args: argparse.Namespace, actor: str) -> int:
     product_id = prices.add_product(
-        actor, args.name, args.url, args.selector, args.target
+        actor,
+        args.name,
+        args.url,
+        args.selector,
+        args.target,
     )
     _print_json({"id": product_id, "name": args.name})
     return 0
@@ -131,6 +146,7 @@ def _money_or(value: Any, fallback: str) -> str:
 def _summary(args: argparse.Namespace, actor: str) -> int:
     _print_report(finance.monthly_report(args.month or _current_month()))
     print("\nPrice watchlist:")
+
     for row in prices.watchlist_status():
         print(
             f"  {row['name']:<24} "
@@ -138,11 +154,37 @@ def _summary(args: argparse.Namespace, actor: str) -> int:
             f"  target {_money_or(row['target_price_pence'], 'none'):>10}"
             f"  lowest {_money_or(row['lowest_pence'], 'n/a'):>10}"
         )
+
+    return 0
+
+
+# Audit handlers
+def _audit_verify(args: argparse.Namespace, actor: str) -> int:
+    result = audit.verify()
+    _print_json(asdict(result))
+    return 0 if result.ok else EXIT_TAMPERING
+
+
+def _audit_export(args: argparse.Namespace, actor: str) -> int:
+    for row in audit.export_rows(args.after_id, args.limit):
+        print(json.dumps(row, default=str, sort_keys=True))
+
+    return 0
+
+
+# Administration handlers
+def _admin_migrate(args: argparse.Namespace, actor: str) -> int:
+    config = load_admin_config()
+    applied = migrations.migrate(config)
+    _print_json({"applied": applied})
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="moneytrack", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="moneytrack",
+        description=__doc__,
+    )
     top = parser.add_subparsers(dest="domain", required=True)
 
     fin = top.add_parser("finance", help="Personal finance")
@@ -157,7 +199,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.set_defaults(handler=_add_category)
 
-    p = fsub.add_parser("add-rule", help="Categorise descriptions containing text")
+    p = fsub.add_parser(
+        "add-rule",
+        help="Categorise descriptions containing text",
+    )
     p.add_argument("category")
     p.add_argument("pattern")
     p.set_defaults(handler=_add_rule)
@@ -168,10 +213,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--date-format", default="%Y-%m-%d")
     p.set_defaults(handler=_import)
 
-    p = fsub.add_parser("apply-rules", help="Categorise existing transactions")
+    p = fsub.add_parser(
+        "apply-rules",
+        help="Categorise existing transactions",
+    )
     p.set_defaults(handler=_apply_rules)
 
-    p = fsub.add_parser("transactions", help="List recent transactions")
+    p = fsub.add_parser(
+        "transactions",
+        help="List recent transactions",
+    )
     p.add_argument("--limit", type=int, default=50)
     p.add_argument("--offset", type=int, default=0)
     p.set_defaults(handler=_transactions)
@@ -205,16 +256,50 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.set_defaults(handler=_prices_remove)
 
-    p = top.add_parser("summary", help="Monthly spend plus price watchlist")
-    p.add_argument("--month", help="YYYY-MM (default: current month)")
-    p.set_defaults(handler=_summary)
+    aud = top.add_parser("audit", help="Audit log integrity")
+    usub = aud.add_subparsers(dest="command", required=True)
+
+    p = usub.add_parser(
+        "verify",
+        help="Check the audit hash chain (exit 5 if tampered)",
+    )
+    p.set_defaults(handler=_audit_verify)
+
+    p = usub.add_parser(
+        "export",
+        help="Print chained audit rows as JSON lines",
+    )
+    p.add_argument("--after-id", type=int, default=0)
+    p.add_argument("--limit", type=int, default=1000)
+    p.set_defaults(handler=_audit_export)
+
+    adm = top.add_parser(
+        "admin",
+        help="Administration (uses ADMIN_DB_* credentials)",
+    )
+    asub = adm.add_subparsers(dest="command", required=True)
+
+    p = asub.add_parser("migrate", help="Run database migrations")
+    p.set_defaults(handler=_admin_migrate)
+
+    summary = top.add_parser(
+        "summary",
+        help="Monthly spend plus price watchlist",
+    )
+    summary.add_argument(
+        "--month",
+        help="YYYY-MM (default: current month)",
+    )
+    summary.set_defaults(handler=_summary)
 
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     level_name = os.environ.get("LOG_LEVEL", "WARNING").upper()
-    logging.basicConfig(level=getattr(logging, level_name, logging.WARNING))
+    logging.basicConfig(
+        level=getattr(logging, level_name, logging.WARNING)
+    )
 
     args = build_parser().parse_args(argv)
     actor = os.environ.get("MONEYTRACK_ACTOR") or getpass.getuser()
