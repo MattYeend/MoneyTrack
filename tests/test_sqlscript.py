@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import pytest
-
 from moneytrack.sqlscript import split_statements
 
 SCHEMA = Path(__file__).resolve().parents[1] / "sql" / "001_schema.sql"
