@@ -3,7 +3,10 @@ name: moneytrack
 
 services:
   db:
-    image: mysql:8.4
+    build:
+      context: .
+      dockerfile: docker/mysql/Dockerfile
+    image: moneytrack-mysql:8.4
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
@@ -11,7 +14,6 @@ services:
       MONEYTRACK_DB_PASSWORD: ${MONEYTRACK_DB_PASSWORD:?Set MONEYTRACK_DB_PASSWORD in .env}
     volumes:
       - db_data:/var/lib/mysql
-      - ./docker/initdb/02_create_app_user.sh:/docker-entrypoint-initdb.d/02_create_app_user.sh:ro
     healthcheck:
       test:
         - CMD-SHELL
@@ -37,7 +39,7 @@ services:
       DB_HOST: db
       DB_PORT: "3306"
       DB_NAME: moneytrack
-      DB_SSL_DISABLED: "true"
+      DB_SSL_DISABLED: "false"
       ADMIN_DB_USER: root
       ADMIN_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
     volumes:
@@ -47,6 +49,10 @@ services:
       - migrate
       - --directory
       - /sql/migrations
+      - --grants
+      - /sql/002_app_grants.sql
+      - --app-host
+      - "%"
     networks:
       - backend
 

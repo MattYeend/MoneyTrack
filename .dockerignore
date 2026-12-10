@@ -14,3 +14,14 @@ __pycache__
 build
 *.csv
 *.md
+
+# Files required by the MySQL image
+!docker/
+!docker/initdb/
+!docker/initdb/02_create_app_user.sh
+!docker/mysql/
+!docker/mysql/Dockerfile
+
+!sql/
+!sql/migrations/
+!sql/migrations/*.sql

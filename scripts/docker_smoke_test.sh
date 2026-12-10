@@ -58,7 +58,7 @@ set -a
 source .env
 set +a
 
-docker compose --profile tools build app migrate
+docker compose --profile tools build db app migrate
 
 docker compose up -d --wait db
 pass "database is healthy"

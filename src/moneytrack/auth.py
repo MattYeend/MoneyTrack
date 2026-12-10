@@ -16,7 +16,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from mysql.connector import Error as MySQLError
 
 from moneytrack import audit, users_repository
-from moneytrack.config import DatabaseConfig
+from moneytrack.config import AdminConfig
 from moneytrack.db import get_cursor, is_duplicate_entry
 from moneytrack.errors import (
     AuthenticationError,
@@ -180,7 +180,7 @@ def set_password(principal: Principal, username: str, password: str) -> None:
         audit.record(cursor, principal.username, "PASSWORD_SET", {"username": username})
 
 
-def bootstrap_admin(cfg: DatabaseConfig, username: str, password: str) -> None:
+def bootstrap_admin(cfg: AdminConfig, username: str, password: str) -> None:
     """Create the first admin with the administrative database user.
 
     Refuses to run when any user already exists.
