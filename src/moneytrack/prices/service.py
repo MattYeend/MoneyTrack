@@ -16,8 +16,8 @@ from moneytrack.db import get_cursor, is_duplicate_entry
 from moneytrack.errors import DuplicateError, FetchError, NotFoundError
 from moneytrack.prices import repository
 from moneytrack.prices.fetcher import fetch_price, validate_selector, validate_url
+from moneytrack.security import Principal, Role, require
 from moneytrack.validation import (
-    validate_actor,
     validate_name,
     validate_paging,
     validate_price_pence,
@@ -39,13 +39,14 @@ class CheckResult:
 
 
 def add_product(
-    actor: str,
+    principal: Principal,
     name: str,
     url: str,
     selector: str,
     target_price_pence: int | None = None,
 ) -> int:
-    actor = validate_actor(actor)
+    require(principal, Role.EDITOR)
+    actor = principal.username
     name = validate_name(name, "Product name")
     selector = validate_selector(selector.strip())
     if target_price_pence is not None:
@@ -71,8 +72,9 @@ def add_product(
     return product_id
 
 
-def remove_product(actor: str, name: str) -> None:
-    actor = validate_actor(actor)
+def remove_product(principal: Principal, name: str) -> None:
+    require(principal, Role.EDITOR)
+    actor = principal.username
     name = validate_name(name, "Product name")
     with get_cursor() as cursor:
         if repository.delete_product(cursor, name) == 0:
@@ -80,12 +82,14 @@ def remove_product(actor: str, name: str) -> None:
         audit.record(cursor, actor, "PRODUCT_REMOVE", {"name": name})
 
 
-def list_products() -> list[Row]:
+def list_products(principal: Principal) -> list[Row]:
+    require(principal, Role.VIEWER)
     with get_cursor() as cursor:
         return repository.list_products(cursor, active_only=False)
 
 
-def history(name: str, limit: int = 50) -> list[Row]:
+def history(principal: Principal, name: str, limit: int = 50) -> list[Row]:
+    require(principal, Role.VIEWER)
     name = validate_name(name, "Product name")
     limit, _ = validate_paging(limit, 0)
     with get_cursor() as cursor:
@@ -95,7 +99,8 @@ def history(name: str, limit: int = 50) -> list[Row]:
         return repository.price_history(cursor, int(product["id"]), limit)
 
 
-def watchlist_status() -> list[Row]:
+def watchlist_status(principal: Principal) -> list[Row]:
+    require(principal, Role.VIEWER)
     with get_cursor() as cursor:
         return repository.watchlist(cursor)
 
@@ -120,8 +125,9 @@ def _check_one(product: Row, cfg: FetchConfig) -> CheckResult:
     )
 
 
-def check_prices(actor: str) -> list[CheckResult]:
-    actor = validate_actor(actor)
+def check_prices(principal: Principal) -> list[CheckResult]:
+    require(principal, Role.EDITOR)
+    actor = principal.username
     cfg = load_fetch_config()
     with get_cursor() as cursor:
         products = repository.list_products(cursor, active_only=True)

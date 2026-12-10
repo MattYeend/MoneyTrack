@@ -11,9 +11,12 @@ import pytest
 
 from moneytrack import audit, cli
 from moneytrack.finance import service as finance
+from moneytrack.security import Principal, Role
 
 pytestmark = pytest.mark.integration
 
+EDITOR = Principal("alice", Role.EDITOR)
+ADMIN = Principal("root_admin", Role.ADMIN)
 
 @contextlib.contextmanager
 def _immutability_triggers_off(cursor):
@@ -32,9 +35,9 @@ def _immutability_triggers_off(cursor):
 
 
 def _write_three_rows():
-    finance.add_account("alice", "Current")
-    finance.add_category("alice", "Groceries")
-    finance.add_category("alice", "Rent")
+    finance.add_account(EDITOR, "Current")
+    finance.add_category(EDITOR, "Groceries")
+    finance.add_category(EDITOR, "Rent")
 
 
 def test_service_writes_form_a_valid_chain(app_environment, root_cursor):
@@ -44,12 +47,12 @@ def test_service_writes_form_a_valid_chain(app_environment, root_cursor):
     assert rows[0]["prev_hash"] == audit.GENESIS_HASH
     assert rows[1]["prev_hash"] == rows[0]["row_hash"]
     assert rows[2]["prev_hash"] == rows[1]["row_hash"]
-    result = audit.verify()
+    result = audit.verify(ADMIN)
     assert (result.ok, result.checked, result.legacy_rows) == (True, 3, 0)
 
 
 def test_empty_log_verifies(app_environment):
-    assert audit.verify().ok is True
+    assert audit.verify(ADMIN).ok is True
 
 
 def test_legacy_rows_are_counted_not_verified(app_environment, root_cursor):
@@ -57,7 +60,7 @@ def test_legacy_rows_are_counted_not_verified(app_environment, root_cursor):
         "INSERT INTO audit_log (actor, action, detail) VALUES ('old', 'LEGACY', '{}')"
     )
     _write_three_rows()
-    result = audit.verify()
+    result = audit.verify(ADMIN)
     assert (result.ok, result.checked, result.legacy_rows) == (True, 3, 1)
 
 
@@ -69,7 +72,7 @@ def test_edited_row_is_detected(app_environment, root_cursor):
         root_cursor.execute(
             "UPDATE audit_log SET actor = 'mallory' WHERE id = %s", (ids[1],)
         )
-    result = audit.verify()
+    result = audit.verify(ADMIN)
     assert (result.ok, result.first_bad_id) == (False, ids[1])
 
 
@@ -79,7 +82,7 @@ def test_removed_middle_row_is_detected(app_environment, root_cursor):
     ids = [row["id"] for row in root_cursor.fetchall()]
     with _immutability_triggers_off(root_cursor):
         root_cursor.execute("DELETE FROM audit_log WHERE id = %s", (ids[1],))
-    result = audit.verify()
+    result = audit.verify(ADMIN)
     assert (result.ok, result.first_bad_id) == (False, ids[2])
 
 
@@ -87,7 +90,7 @@ def test_removed_newest_row_is_detected(app_environment, root_cursor):
     _write_three_rows()
     with _immutability_triggers_off(root_cursor):
         root_cursor.execute("DELETE FROM audit_log ORDER BY id DESC LIMIT 1")
-    result = audit.verify()
+    result = audit.verify(ADMIN)
     assert result.ok is False
     assert "head" in result.reason
 
@@ -98,7 +101,7 @@ def test_concurrent_writers_cannot_fork_the_chain(app_environment, root_cursor):
     def worker(worker_id: int) -> None:
         try:
             for i in range(10):
-                finance.add_category("alice", f"Cat{worker_id}x{i}")
+                finance.add_category(EDITOR, f"Cat{worker_id}x{i}")
         except Exception as exc:  # noqa: BLE001
             errors.append(exc)
 
@@ -115,7 +118,7 @@ def test_concurrent_writers_cannot_fork_the_chain(app_environment, root_cursor):
     )
     counts = root_cursor.fetchone()
     assert (counts["total"], counts["prevs"], counts["hashes"]) == (40, 40, 40)
-    result = audit.verify()
+    result = audit.verify(ADMIN)
     assert (result.ok, result.checked) == (True, 40)
 
 
@@ -141,15 +144,15 @@ def test_chain_head_check_constraint_allows_only_one_row(root_cursor):
 
 def test_export_returns_chained_rows_with_decoded_details(app_environment):
     _write_three_rows()
-    rows = audit.export_rows(after_id=0, limit=2)
+    rows = audit.export_rows(ADMIN, after_id=0, limit=2)
     assert len(rows) == 2
     assert rows[0]["detail"] == {"currency": "GBP", "name": "Current"}
-    later = audit.export_rows(after_id=rows[-1]["id"], limit=10)
+    later = audit.export_rows(ADMIN, after_id=rows[-1]["id"], limit=10)
     assert len(later) == 1
     assert later[0]["prev_hash"] == rows[-1]["row_hash"]
 
 
-def test_cli_verify_exit_codes(app_environment, root_cursor, capsys):
+def test_cli_verify_exit_codes(signed_in_admin, root_cursor, capsys):
     _write_three_rows()
     assert cli.main(["audit", "verify"]) == 0
     assert json.loads(capsys.readouterr().out)["ok"] is True

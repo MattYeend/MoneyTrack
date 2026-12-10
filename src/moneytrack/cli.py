@@ -16,18 +16,28 @@ from typing import Any
 
 from mysql.connector import Error as MySQLError
 
-from moneytrack import audit, migrations
+from moneytrack import audit, auth, migrations
 from moneytrack.config import ConfigError, load_admin_config
-from moneytrack.errors import MoneyTrackError
+from moneytrack.errors import (
+    AuthenticationError,
+    MoneyTrackError,
+    PermissionDeniedError,
+)
 from moneytrack.finance import service as finance
 from moneytrack.money import format_pence, parse_pence
 from moneytrack.prices import service as prices
+from moneytrack.security import Principal
 
 logger = logging.getLogger(__name__)
 
-Handler = Callable[[argparse.Namespace, str], int]
+Handler = Callable[[argparse.Namespace, Any], int]
 
+EXIT_ERROR = 1
+EXIT_CONFIG = 2
+EXIT_DATABASE = 3
+EXIT_PRICE_CHECK_FAILED = 4
 EXIT_TAMPERING = 5
+EXIT_DENIED = 6
 
 
 def _pence_arg(raw: str) -> int:
@@ -60,26 +70,26 @@ def _current_month() -> str:
 
 
 # Finance handlers
-def _add_account(args: argparse.Namespace, actor: str) -> int:
-    _print_json({"id": finance.add_account(actor, args.name, args.currency)})
+def _add_account(args: argparse.Namespace, who: Principal) -> int:
+    _print_json({"id": finance.add_account(who, args.name, args.currency)})
     return 0
 
 
-def _add_category(args: argparse.Namespace, actor: str) -> int:
-    _print_json({"id": finance.add_category(actor, args.name)})
+def _add_category(args: argparse.Namespace, who: Principal) -> int:
+    _print_json({"id": finance.add_category(who, args.name)})
     return 0
 
 
-def _add_rule(args: argparse.Namespace, actor: str) -> int:
-    finance.add_rule(actor, args.category, args.pattern)
+def _add_rule(args: argparse.Namespace, who: Principal) -> int:
+    finance.add_rule(who, args.category, args.pattern)
     _print_json({"rule": args.pattern, "category": args.category})
     return 0
 
 
-def _import(args: argparse.Namespace, actor: str) -> int:
+def _import(args: argparse.Namespace, who: Principal) -> int:
     _print_json(
         finance.import_statement(
-            actor,
+            who,
             args.account,
             Path(args.file),
             args.date_format,
@@ -88,25 +98,25 @@ def _import(args: argparse.Namespace, actor: str) -> int:
     return 0
 
 
-def _apply_rules(args: argparse.Namespace, actor: str) -> int:
-    _print_json({"categorised": finance.apply_rules(actor)})
+def _apply_rules(args: argparse.Namespace, who: Principal) -> int:
+    _print_json({"categorised": finance.apply_rules(who)})
     return 0
 
 
-def _transactions(args: argparse.Namespace, actor: str) -> int:
-    _print_json(finance.list_transactions(args.limit, args.offset))
+def _transactions(args: argparse.Namespace, who: Principal) -> int:
+    _print_json(finance.list_transactions(who, args.limit, args.offset))
     return 0
 
 
-def _report(args: argparse.Namespace, actor: str) -> int:
-    _print_report(finance.monthly_report(args.month or _current_month()))
+def _report(args: argparse.Namespace, who: Principal) -> int:
+    _print_report(finance.monthly_report(who, args.month or _current_month()))
     return 0
 
 
 # Price handlers
-def _prices_add(args: argparse.Namespace, actor: str) -> int:
+def _prices_add(args: argparse.Namespace, who: Principal) -> int:
     product_id = prices.add_product(
-        actor,
+        who,
         args.name,
         args.url,
         args.selector,
@@ -116,24 +126,24 @@ def _prices_add(args: argparse.Namespace, actor: str) -> int:
     return 0
 
 
-def _prices_check(args: argparse.Namespace, actor: str) -> int:
-    results = prices.check_prices(actor)
+def _prices_check(args: argparse.Namespace, who: Principal) -> int:
+    results = prices.check_prices(who)
     _print_json([asdict(result) for result in results])
-    return 4 if any(result.error for result in results) else 0
+    return EXIT_PRICE_CHECK_FAILED if any(result.error for result in results) else 0
 
 
-def _prices_history(args: argparse.Namespace, actor: str) -> int:
-    _print_json(prices.history(args.name, args.limit))
+def _prices_history(args: argparse.Namespace, who: Principal) -> int:
+    _print_json(prices.history(who, args.name, args.limit))
     return 0
 
 
-def _prices_list(args: argparse.Namespace, actor: str) -> int:
-    _print_json(prices.list_products())
+def _prices_list(args: argparse.Namespace, who: Principal) -> int:
+    _print_json(prices.list_products(who))
     return 0
 
 
-def _prices_remove(args: argparse.Namespace, actor: str) -> int:
-    prices.remove_product(actor, args.name)
+def _prices_remove(args: argparse.Namespace, who: Principal) -> int:
+    prices.remove_product(who, args.name)
     _print_json({"removed": args.name})
     return 0
 
@@ -142,11 +152,11 @@ def _money_or(value: Any, fallback: str) -> str:
     return format_pence(int(value)) if value is not None else fallback
 
 
-def _summary(args: argparse.Namespace, actor: str) -> int:
-    _print_report(finance.monthly_report(args.month or _current_month()))
+def _summary(args: argparse.Namespace, who: Principal) -> int:
+    _print_report(finance.monthly_report(who, args.month or _current_month()))
     print("\nPrice watchlist:")
 
-    for row in prices.watchlist_status():
+    for row in prices.watchlist_status(who):
         print(
             f"  {row['name']:<24} "
             f"now {_money_or(row['latest_pence'], 'n/a'):>10}"
@@ -158,25 +168,103 @@ def _summary(args: argparse.Namespace, actor: str) -> int:
 
 
 # Audit handlers
-def _audit_verify(args: argparse.Namespace, actor: str) -> int:
-    result = audit.verify()
+def _audit_verify(args: argparse.Namespace, who: Principal) -> int:
+    result = audit.verify(who)
     _print_json(asdict(result))
     return 0 if result.ok else EXIT_TAMPERING
 
 
-def _audit_export(args: argparse.Namespace, actor: str) -> int:
-    for row in audit.export_rows(args.after_id, args.limit):
+def _audit_export(args: argparse.Namespace, who: Principal) -> int:
+    for row in audit.export_rows(who, args.after_id, args.limit):
         print(json.dumps(row, default=str, sort_keys=True))
 
     return 0
 
 
+# User management handlers
+def _read_new_password(args: argparse.Namespace) -> str:
+    """Read a new password from an environment variable or confirmed prompt."""
+    if args.password_env:
+        value = os.environ.get(args.password_env, "")
+        if not value:
+            raise ConfigError(f"Environment variable {args.password_env} is empty")
+        return value
+
+    if not sys.stdin.isatty():
+        raise ConfigError("No terminal: use --password-env to supply the password")
+
+    first = getpass.getpass("New password: ")
+
+    if first != getpass.getpass("Repeat password: "):
+        raise ConfigError("Passwords do not match")
+
+    return first
+
+
+def _user_add(args: argparse.Namespace, who: Principal) -> int:
+    user_id = auth.add_user(
+        who,
+        args.username,
+        _read_new_password(args),
+        args.role,
+    )
+    _print_json(
+        {
+            "id": user_id,
+            "username": args.username,
+            "role": args.role,
+        }
+    )
+    return 0
+
+
+def _user_list(args: argparse.Namespace, who: Principal) -> int:
+    _print_json(auth.list_users(who))
+    return 0
+
+
+def _user_deactivate(args: argparse.Namespace, who: Principal) -> int:
+    auth.deactivate_user(who, args.username)
+    _print_json({"deactivated": args.username})
+    return 0
+
+
+def _user_set_password(args: argparse.Namespace, who: Principal) -> int:
+    auth.set_password(
+        who,
+        args.username,
+        _read_new_password(args),
+    )
+    _print_json({"password_set": args.username})
+    return 0
+
+
 # Administration handlers
-def _admin_migrate(args: argparse.Namespace, actor: str) -> int:
-    config = load_admin_config()
-    applied = migrations.migrate(config)
+def _admin_migrate(args: argparse.Namespace, who: None) -> int:
+    applied = migrations.migrate(
+        load_admin_config(),
+        Path(args.directory),
+    )
     _print_json({"applied": applied})
     return 0
+
+
+def _admin_bootstrap(args: argparse.Namespace, who: None) -> int:
+    auth.bootstrap_admin(
+        load_admin_config(),
+        args.username,
+        _read_new_password(args),
+    )
+    _print_json({"admin_created": args.username})
+    return 0
+
+
+def _add_password_source(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--password-env",
+        metavar="VAR",
+        help=("Read the new password from this environment variable (default: prompt)"),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -186,6 +274,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     top = parser.add_subparsers(dest="domain", required=True)
 
+    # Finance
     fin = top.add_parser("finance", help="Personal finance")
     fsub = fin.add_subparsers(dest="command", required=True)
 
@@ -230,14 +319,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--month", help="YYYY-MM (default: current month)")
     p.set_defaults(handler=_report)
 
+    # Prices
     pri = top.add_parser("prices", help="Price tracker")
     psub = pri.add_subparsers(dest="command", required=True)
 
     p = psub.add_parser("add", help="Track a product")
     p.add_argument("name")
     p.add_argument("url")
-    p.add_argument("--selector", required=True, help="CSS selector for the price")
-    p.add_argument("--target", type=_pence_arg, help="Alert at or below this price")
+    p.add_argument(
+        "--selector",
+        required=True,
+        help="CSS selector for the price",
+    )
+    p.add_argument(
+        "--target",
+        type=_pence_arg,
+        help="Alert at or below this price",
+    )
     p.set_defaults(handler=_prices_add)
 
     p = psub.add_parser("check", help="Fetch current prices")
@@ -255,7 +353,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.set_defaults(handler=_prices_remove)
 
-    aud = top.add_parser("audit", help="Audit log integrity")
+    # Audit
+    aud = top.add_parser(
+        "audit",
+        help="Audit log integrity (admin role)",
+    )
     usub = aud.add_subparsers(dest="command", required=True)
 
     p = usub.add_parser(
@@ -272,6 +374,39 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=1000)
     p.set_defaults(handler=_audit_export)
 
+    # User management
+    usr = top.add_parser(
+        "user",
+        help="User management (admin role)",
+    )
+    ssub = usr.add_subparsers(dest="command", required=True)
+
+    p = ssub.add_parser("add", help="Create a user")
+    p.add_argument("username")
+    p.add_argument(
+        "--role",
+        choices=["viewer", "editor", "admin"],
+        required=True,
+    )
+    _add_password_source(p)
+    p.set_defaults(handler=_user_add)
+
+    p = ssub.add_parser("list", help="List users")
+    p.set_defaults(handler=_user_list)
+
+    p = ssub.add_parser("deactivate", help="Deactivate a user")
+    p.add_argument("username")
+    p.set_defaults(handler=_user_deactivate)
+
+    p = ssub.add_parser(
+        "set-password",
+        help="Reset a password and clear any lock",
+    )
+    p.add_argument("username")
+    _add_password_source(p)
+    p.set_defaults(handler=_user_set_password)
+
+    # Administration
     adm = top.add_parser(
         "admin",
         help="Administration (uses ADMIN_DB_* credentials)",
@@ -279,8 +414,22 @@ def build_parser() -> argparse.ArgumentParser:
     asub = adm.add_subparsers(dest="command", required=True)
 
     p = asub.add_parser("migrate", help="Run database migrations")
+    p.add_argument(
+        "--directory",
+        default="migrations",
+        help="Directory containing migration files",
+    )
     p.set_defaults(handler=_admin_migrate)
 
+    p = asub.add_parser(
+        "bootstrap",
+        help="Create the first admin user",
+    )
+    p.add_argument("username")
+    _add_password_source(p)
+    p.set_defaults(handler=_admin_bootstrap)
+
+    # Summary
     summary = top.add_parser(
         "summary",
         help="Monthly spend plus price watchlist",
@@ -294,29 +443,56 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _sign_in() -> Principal:
+    """Authenticate using environment credentials or a terminal prompt."""
+    username = os.environ.get("MONEYTRACK_USER", "").strip()
+
+    if not username:
+        raise ConfigError("MONEYTRACK_USER is not set")
+
+    password = os.environ.get("MONEYTRACK_PASSWORD", "")
+
+    if not password:
+        if not sys.stdin.isatty():
+            raise ConfigError(
+                "Set MONEYTRACK_PASSWORD, or run in a terminal to be asked"
+            )
+
+        password = getpass.getpass(f"Password for {username}: ")
+
+    return auth.authenticate(username, password)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     level_name = os.environ.get("LOG_LEVEL", "WARNING").upper()
     logging.basicConfig(level=getattr(logging, level_name, logging.WARNING))
 
     args = build_parser().parse_args(argv)
-    actor = os.environ.get("MONEYTRACK_ACTOR") or getpass.getuser()
     handler: Handler = args.handler
 
     try:
-        return handler(args, actor)
+        who = None if args.domain == "admin" else _sign_in()
+        return handler(args, who)
+
+    except (AuthenticationError, PermissionDeniedError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_DENIED
+
     except MoneyTrackError as exc:
         print(f"Error: {exc}", file=sys.stderr)
-        return 1
+        return EXIT_ERROR
+
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
-        return 2
+        return EXIT_CONFIG
+
     except MySQLError:
         logger.exception("Database error")
         print(
             "Error: a database error occurred. See the log for details.",
             file=sys.stderr,
         )
-        return 3
+        return EXIT_DATABASE
 
 
 if __name__ == "__main__":

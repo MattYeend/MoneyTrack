@@ -15,8 +15,9 @@ from typing import Any
 import mysql.connector
 import pytest
 
-from moneytrack import config, db
+from moneytrack import auth, config, db, migrations
 from moneytrack.sqlscript import split_statements
+from moneytrack.security import Principal, Role
 
 SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
 APP_USER = "moneytrack_app"
@@ -29,6 +30,7 @@ TABLES = (
     "category_rules",
     "categories",
     "accounts",
+    "users",
 )
 
 
@@ -130,6 +132,15 @@ def root_cursor(
     cursor.close()
     conn.close()
 
+
+@pytest.fixture
+def signed_in_admin(app_environment: None, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Create an admin user and expose its credentials the way the CLI reads them."""
+    password = secrets.token_urlsafe(18)
+    auth.add_user(Principal("setup", Role.ADMIN), "carol", password, "admin")
+    monkeypatch.setenv("MONEYTRACK_USER", "carol")
+    monkeypatch.setenv("MONEYTRACK_PASSWORD", password)
+    return password
 
 @pytest.fixture
 def app_cursor(

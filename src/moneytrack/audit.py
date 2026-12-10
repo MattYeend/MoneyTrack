@@ -17,6 +17,7 @@ from mysql.connector.abstracts import MySQLCursorAbstract
 
 from moneytrack.db import get_cursor
 from moneytrack.errors import ValidationError
+from moneytrack.security import Principal, Role, require
 
 GENESIS_HASH = "0" * 64
 BATCH_SIZE = 1000
@@ -167,13 +168,17 @@ def verify_chain(cursor: MySQLCursorAbstract) -> VerificationResult:
     return VerificationResult(True, checked, legacy, None, None)
 
 
-def verify() -> VerificationResult:
+def verify(principal: Principal) -> VerificationResult:
+    require(principal, Role.ADMIN)
     with get_cursor() as cursor:
         return verify_chain(cursor)
 
 
-def export_rows(after_id: int = 0, limit: int = 1000) -> list[dict[str, Any]]:
+def export_rows(
+    principal: Principal, after_id: int = 0, limit: int = 1000
+) -> list[dict[str, Any]]:
     """Return chained rows after ``after_id`` for shipping to a write-once store."""
+    require(principal, Role.ADMIN)
     if after_id < 0 or not 1 <= limit <= MAX_EXPORT_ROWS:
         raise ValidationError(
             f"after-id must be 0 or more and limit must be 1 to {MAX_EXPORT_ROWS}"

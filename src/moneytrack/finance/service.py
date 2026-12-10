@@ -12,10 +12,10 @@ from moneytrack.db import get_cursor, is_duplicate_entry
 from moneytrack.errors import DuplicateError, NotFoundError
 from moneytrack.finance import repository
 from moneytrack.finance.csv_import import dedupe_hash, read_statement
+from moneytrack.security import Principal, Role, require
 from moneytrack.validation import (
     month_bounds,
     parse_month,
-    validate_actor,
     validate_currency,
     validate_name,
     validate_paging,
@@ -33,8 +33,9 @@ def _match_category(rules: list[Row], description: str) -> int | None:
     return None
 
 
-def add_account(actor: str, name: str, currency: str = "GBP") -> int:
-    actor = validate_actor(actor)
+def add_account(principal: Principal, name: str, currency: str = "GBP") -> int:
+    require(principal, Role.EDITOR)
+    actor = principal.username
     name = validate_name(name, "Account name")
     currency = validate_currency(currency)
     try:
@@ -50,8 +51,9 @@ def add_account(actor: str, name: str, currency: str = "GBP") -> int:
     return account_id
 
 
-def add_category(actor: str, name: str) -> int:
-    actor = validate_actor(actor)
+def add_category(principal: Principal, name: str) -> int:
+    require(principal, Role.EDITOR)
+    actor = principal.username
     name = validate_name(name, "Category name")
     try:
         with get_cursor() as cursor:
@@ -64,8 +66,9 @@ def add_category(actor: str, name: str) -> int:
     return category_id
 
 
-def add_rule(actor: str, category_name: str, pattern: str) -> None:
-    actor = validate_actor(actor)
+def add_rule(principal: Principal, category_name: str, pattern: str) -> None:
+    require(principal, Role.EDITOR)
+    actor = principal.username
     category_name = validate_name(category_name, "Category name")
     pattern = validate_rule_pattern(pattern)
     try:
@@ -87,9 +90,10 @@ def add_rule(actor: str, category_name: str, pattern: str) -> None:
 
 
 def import_statement(
-    actor: str, account_name: str, path: Path, date_format: str = "%Y-%m-%d"
+    principal: Principal, account_name: str, path: Path, date_format: str = "%Y-%m-%d"
 ) -> dict[str, int]:
-    actor = validate_actor(actor)
+    require(principal, Role.EDITOR)
+    actor = principal.username
     account_name = validate_name(account_name, "Account name")
     rows = read_statement(path, date_format)  # validated before any database work
     with get_cursor() as cursor:
@@ -126,8 +130,9 @@ def import_statement(
     }
 
 
-def apply_rules(actor: str) -> int:
-    actor = validate_actor(actor)
+def apply_rules(principal: Principal) -> int:
+    require(principal, Role.EDITOR)
+    actor = principal.username
     with get_cursor() as cursor:
         updated = 0
         for rule in repository.list_rules(cursor):
@@ -138,13 +143,17 @@ def apply_rules(actor: str) -> int:
     return updated
 
 
-def list_transactions(limit: int = 50, offset: int = 0) -> list[Row]:
+def list_transactions(
+    principal: Principal, limit: int = 50, offset: int = 0
+) -> list[Row]:
+    require(principal, Role.VIEWER)
     limit, offset = validate_paging(limit, offset)
     with get_cursor() as cursor:
         return repository.list_transactions(cursor, limit, offset)
 
 
-def monthly_report(month: str) -> dict[str, Any]:
+def monthly_report(principal: Principal, month: str) -> dict[str, Any]:
+    require(principal, Role.VIEWER)
     start, end = month_bounds(parse_month(month))
     with get_cursor() as cursor:
         totals = repository.month_totals(cursor, start, end)

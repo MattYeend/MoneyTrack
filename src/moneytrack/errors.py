@@ -19,3 +19,15 @@ class DuplicateError(MoneyTrackError):
 
 class FetchError(MoneyTrackError):
     """A price could not be fetched or parsed safely."""
+
+
+class MigrationError(MoneyTrackError):
+    """A database migration could not be applied safely."""
+
+
+class AuthenticationError(MoneyTrackError):
+    """Login failed. The message never says which part was wrong."""
+
+
+class PermissionDeniedError(MoneyTrackError):
+    """The signed-in user's role does not allow this action."""

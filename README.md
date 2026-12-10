@@ -74,6 +74,7 @@ See [docs/AUDIT_LOG.md](docs/AUDIT_LOG.md) for how the chain works and how to sh
 | 3 | Database error (details are in the log) |
 | 4 | One or more price checks failed |
 | 5 | `audit verify` found tampering in the audit log |
+| 6 | Sign-in failed or your role does not allow the command |
 
 ## Requirements
 
@@ -146,11 +147,32 @@ Edit `.env` and set at least:
 
 ## Run
 
-Set a name for the audit trail (it defaults to your operating system user):
+### Sign in
+
+Every command except `admin` needs a user. Create the first admin once, using the administrative database credentials from `.env`:
 
 ```bash
-export MONEYTRACK_ACTOR=alice
+export BOOTSTRAP_PASSWORD='<at least 12 characters>'
+moneytrack admin bootstrap alice --password-env BOOTSTRAP_PASSWORD
+unset BOOTSTRAP_PASSWORD
 ```
+
+Then sign in by setting your user name. The password is read from `MONEYTRACK_PASSWORD`, or you are prompted for it in a terminal:
+
+```bash
+export MONEYTRACK_USER=alice
+```
+
+Roles: **viewer** (reports and listings), **editor** (also imports, rules, products and price checks) and **admin** (also user management, `audit verify` and `audit export`). Passwords are stored only as argon2id hashes. Five failed sign-ins lock the account for 15 minutes, and every sign-in outcome is audited. Failure messages never say whether the user or the password was wrong.
+
+```bash
+moneytrack user add bob --role viewer          # prompts for a password
+moneytrack user list
+moneytrack user set-password bob               # also clears a lock
+moneytrack user deactivate bob
+```
+
+For scheduled jobs, create a dedicated **editor** user and keep its password in a file readable only by the job's account (mode 0600), never on a command line.
 
 ### Personal finance
 
@@ -197,7 +219,7 @@ moneytrack summary --month 2026-12
 Add to `crontab -e` to check every six hours:
 
 ```bash
-0 */6 * * * cd /path/to/moneytrack && .venv/bin/moneytrack prices check >> ~/moneytrack-prices.log 2>&1
+0 */6 * * * cd /path/to/moneytrack && set -a && . ./.env && set +a && .venv/bin/moneytrack prices check >> ~/moneytrack-prices.log 2>&1
 ```
 
 ## Run with Docker
@@ -235,7 +257,18 @@ After pulling a new version, apply any new migrations and grants to your existin
 docker compose exec db bash /docker-entrypoint-initdb.d/02_create_app_user.sh
 ```
 
-### 3. Build and run commands
+### 3. Create the first user
+
+```bash
+export BOOTSTRAP_PASSWORD='<at least 12 characters>'
+docker compose run --rm -e BOOTSTRAP_PASSWORD --entrypoint moneytrack migrate \
+    admin bootstrap alice --password-env BOOTSTRAP_PASSWORD
+unset BOOTSTRAP_PASSWORD
+```
+
+Then set `MONEYTRACK_USER=alice` and `MONEYTRACK_PASSWORD=...` in `.env` (mode 0600) so the `app` service can sign in.
+
+### 4. Build and run commands
 
 ```bash
 docker compose build app
@@ -249,7 +282,7 @@ docker compose run --rm app summary
 
 Anything after `app` is passed straight to the `moneytrack` command.
 
-### 4. Import a statement
+### 5. Import a statement
 
 Put the CSV in the `data/` folder (it is mounted read-only at `/data`):
 
@@ -258,13 +291,13 @@ cp ~/Downloads/statement.csv data/
 docker compose run --rm app finance import "Current account" /data/statement.csv
 ```
 
-### 5. Schedule price checks
+### 6. Schedule price checks
 
 ```bash
 0 */6 * * * cd /path/to/moneytrack && docker compose run --rm app prices check >> ~/moneytrack-prices.log 2>&1
 ```
 
-### 6. Stop, back up and reset
+### 7. Stop, back up and reset
 
 ```bash
 docker compose stop                       # stop, keep data
@@ -350,7 +383,8 @@ All settings come from environment variables (a `.env` file is loaded automatica
 | `DB_POOL_SIZE` | `5` | Connection pool size (1 to 32) |
 | `DB_SSL_DISABLED` | `false` | Set `true` only for local development |
 | `DB_SSL_CA` | empty | Path to a CA certificate; enables certificate verification |
-| `MONEYTRACK_ACTOR` | OS user | Name recorded in the audit log |
+| `MONEYTRACK_USER` | none (required except `admin`) | User name to sign in as |
+| `MONEYTRACK_PASSWORD` | prompt | Password for that user (prompted for when unset in a terminal) |
 | `PRICE_ALLOWED_DOMAINS` | none (required for prices) | Comma-separated domains the fetcher may contact |
 | `PRICE_TIMEOUT_SECONDS` | `10` | Request timeout (1 to 60) |
 | `PRICE_MAX_BYTES` | `2000000` | Maximum response size |
@@ -371,7 +405,8 @@ moneytrack/
     db.py                        TLS connection pool and transactions
     money.py                     Exact pence parsing and formatting
     validation.py                Allow-list input validation
-    audit.py                     Audit-log writer
+    audit.py                     Hash-chained audit log writer and verifier
+    auth.py, security.py         Sign-in, roles and user management
     finance/                     CSV import, repository, service
     prices/                      Hardened fetcher, repository, service
     cli.py                       The `moneytrack` command
@@ -386,13 +421,14 @@ The code follows three layers: the CLI calls a service layer (validation and bus
 
 ## Security
 
+- Users sign in with argon2id-hashed passwords and one of three roles; repeated failures lock the account and every sign-in is audited.
 - All SQL is parameterised; inputs are validated against strict allow-lists.
 - Credentials come from the environment only and never appear in `repr` output, logs or audit rows.
 - The database user has no DDL rights and cannot modify or delete audit rows. The audit log is also hash-chained, so changes made with administrator access are detected by `moneytrack audit verify`.
 - Price fetching is restricted to allow-listed HTTPS domains and refuses non-public addresses. The host is resolved once and the connection is pinned to that checked IP address (TLS is still verified against the real hostname), which defeats DNS rebinding.
 - Database and network errors are logged, never shown to the user.
 
-Known limitations are listed in the build guide, including DNS rebinding, self-asserted actor names and self-signed TLS in the Docker MySQL image.
+Known limitations are listed in the build guide, including self-signed TLS in the Docker MySQL image. Sign-in attempts for unknown user names are audited but cannot be rate limited per user; per-address limiting belongs in front of any network API.
 
 **Reporting a vulnerability:** do not open a public issue. Contact the maintainers privately and include steps to reproduce.
 

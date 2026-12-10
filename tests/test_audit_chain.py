@@ -9,8 +9,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from moneytrack import audit
-from moneytrack.errors import ValidationError
+from moneytrack.errors import PermissionDeniedError, ValidationError
+from moneytrack.security import Principal, Role
 
+ADMIN = Principal("root_admin", Role.ADMIN)
 T0 = datetime(2026, 12, 8, 10, 30, 15, 123456)
 
 
@@ -190,4 +192,13 @@ def test_verification_pages_through_large_logs(monkeypatch):
 )
 def test_export_limits_validated(after_id, limit):
     with pytest.raises(ValidationError):
-        audit.export_rows(after_id, limit)
+        audit.export_rows(ADMIN, after_id, limit)
+
+
+@pytest.mark.parametrize("role", [Role.VIEWER, Role.EDITOR])
+def test_only_admins_can_verify_or_export(role):
+    who = Principal("someone", role)
+    with pytest.raises(PermissionDeniedError):
+        audit.verify(who)
+    with pytest.raises(PermissionDeniedError):
+        audit.export_rows(who)

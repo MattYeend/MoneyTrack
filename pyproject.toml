@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "mysql-connector-python>=9.0,<10",
     "python-dotenv>=1.0,<2",
+    "argon2-cffi>=23.1,<26",
     "requests>=2.32,<3",
     "beautifulsoup4>=4.12,<5",
     "soupsieve>=4.0.1,<5",

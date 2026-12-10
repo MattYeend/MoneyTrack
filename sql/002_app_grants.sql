@@ -9,4 +9,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON moneytrack.products TO 'moneytrack_app'@
 GRANT SELECT, INSERT         ON moneytrack.price_history  TO 'moneytrack_app'@'localhost';
 GRANT SELECT, INSERT         ON moneytrack.audit_log      TO 'moneytrack_app'@'localhost';
 GRANT SELECT, UPDATE         ON moneytrack.audit_chain_head TO 'moneytrack_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON moneytrack.users        TO 'moneytrack_app'@'localhost';
 FLUSH PRIVILEGES;

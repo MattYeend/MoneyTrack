@@ -12,8 +12,12 @@ from moneytrack.db import get_cursor
 from moneytrack.finance import repository as finance_repository
 from moneytrack.finance import service as finance
 from moneytrack.prices import service as prices
+from moneytrack.security import Principal, Role
 
 pytestmark = pytest.mark.integration
+
+EDITOR = Principal("alice", Role.EDITOR)
+ADMIN = Principal("root_admin", Role.ADMIN)
 
 ER_TABLEACCESS_DENIED = 1142
 ER_DUP_ENTRY = 1062
@@ -137,7 +141,7 @@ def test_deleting_product_removes_price_history(app_environment, root_cursor):
             "INSERT INTO price_history (product_id, price_pence) VALUES (%s, %s)",
             (product_id, price),
         )
-    prices.remove_product("alice", "Kettle")
+    prices.remove_product(EDITOR, "Kettle")
     root_cursor.execute("SELECT COUNT(*) AS total FROM price_history")
     assert root_cursor.fetchone()["total"] == 0
     root_cursor.execute("SELECT action FROM audit_log")
@@ -150,7 +154,7 @@ def test_deleting_product_removes_price_history(app_environment, root_cursor):
 def test_reimport_adds_no_duplicates_and_keeps_identical_rows(
     app_environment, root_cursor, tmp_path
 ):
-    finance.add_account("alice", "Current")
+    finance.add_account(EDITOR, "Current")
     statement = tmp_path / "statement.csv"
     statement.write_text(
         "date,description,amount\n"
@@ -158,8 +162,8 @@ def test_reimport_adds_no_duplicates_and_keeps_identical_rows(
         "2026-12-01,Coffee,-2.50\n"
         "2026-12-02,Salary,2500.00\n"
     )
-    first = finance.import_statement("alice", "Current", statement)
-    second = finance.import_statement("alice", "Current", statement)
+    first = finance.import_statement(EDITOR, "Current", statement)
+    second = finance.import_statement(EDITOR, "Current", statement)
     assert first == {"rows": 3, "imported": 3, "skipped_duplicates": 0}
     assert second == {"rows": 3, "imported": 0, "skipped_duplicates": 3}
     root_cursor.execute("SELECT COUNT(*) AS total FROM transactions")
@@ -167,7 +171,7 @@ def test_reimport_adds_no_duplicates_and_keeps_identical_rows(
 
 
 def test_service_writes_audit_row(app_environment, root_cursor):
-    finance.add_account("alice", "Savings")
+    finance.add_account(EDITOR, "Savings")
     root_cursor.execute("SELECT actor, action, detail FROM audit_log")
     row = root_cursor.fetchone()
     assert (row["actor"], row["action"]) == ("alice", "ACCOUNT_ADD")
@@ -195,7 +199,7 @@ def test_monthly_report_matches_database(app_environment, root_cursor):
     account_id, category_id = _insert_account_and_category(root_cursor)
     _insert_transaction(root_cursor, account_id, "Tesco", -2345, category_id)
     _insert_transaction(root_cursor, account_id, "Salary", 250000)
-    report = finance.monthly_report("2026-12")
+    report = finance.monthly_report(EDITOR, "2026-12")
     assert report["income_pence"] == 250000
     assert report["spent_pence"] == 2345
     assert report["net_pence"] == 247655
