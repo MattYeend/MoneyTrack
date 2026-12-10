@@ -46,7 +46,7 @@ def test_private_addresses_blocked(monkeypatch, address):
         lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))],
     )
     with pytest.raises(FetchError, match="non-public"):
-        fetcher.assert_public_host("shop.example.com")
+        fetcher.resolve_public_addresses("shop.example.com")
 
 
 def test_public_address_allowed(monkeypatch):
@@ -55,7 +55,7 @@ def test_public_address_allowed(monkeypatch):
         "getaddrinfo",
         lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))],
     )
-    fetcher.assert_public_host("shop.example.com")
+    fetcher.resolve_public_addresses("shop.example.com")
 
 
 def test_extract_price_from_text_node():

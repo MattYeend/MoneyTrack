@@ -364,7 +364,7 @@ The code follows three layers: the CLI calls a service layer (validation and bus
 - All SQL is parameterised; inputs are validated against strict allow-lists.
 - Credentials come from the environment only and never appear in `repr` output, logs or audit rows.
 - The database user has no DDL rights and cannot modify or delete audit rows.
-- Price fetching is restricted to allow-listed HTTPS domains and refuses non-public addresses.
+- Price fetching is restricted to allow-listed HTTPS domains and refuses non-public addresses. The host is resolved once and the connection is pinned to that checked IP address (TLS is still verified against the real hostname), which defeats DNS rebinding.
 - Database and network errors are logged, never shown to the user.
 
 Known limitations are listed in the build guide, including DNS rebinding, self-asserted actor names and self-signed TLS in the Docker MySQL image.
