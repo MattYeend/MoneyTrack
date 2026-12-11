@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Personal finance and price tracker backed by MySQL"
 requires-python = ">=3.11"
 dependencies = [
-    "mysql-connector-python>=9.0,<10",
+    "mysql-connector-python>=26.10.0,<27",
     "python-dotenv>=1.2.4,<2",
     "argon2-cffi>=23.1,<26",
     "requests>=2.34.2,<3",

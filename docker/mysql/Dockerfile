@@ -1,4 +1,4 @@
-FROM mysql:8.4@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378
+FROM mysql:26.10@sha256:93c94e990e630c23f5ad4858b2c0484db7679c931b5cde924783c0cdc312223e
 
 COPY --chmod=0644 docker/initdb/02_create_app_user.sh \
     /docker-entrypoint-initdb.d/02_create_app_user.sh
