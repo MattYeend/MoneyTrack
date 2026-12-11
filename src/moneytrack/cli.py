@@ -16,7 +16,7 @@ from typing import Any
 
 from mysql.connector import Error as MySQLError
 
-from moneytrack import audit, auth, migrations
+from moneytrack import audit, auth, backup, migrations
 from moneytrack.config import ConfigError, load_admin_config
 from moneytrack.errors import (
     AuthenticationError,
@@ -59,8 +59,7 @@ def _print_report(report: dict[str, Any]) -> None:
 
     for row in report["categories"]:
         line = (
-            f"  {row['category']:<24} "
-            f"{format_pence(row['spent_pence']):>12}"
+            f"  {row['category']:<24} {format_pence(row['spent_pence']):>12}"
             f"  ({row['transactions']} transactions)"
         )
 
@@ -99,12 +98,7 @@ def _add_rule(args: argparse.Namespace, who: Principal) -> int:
 
 def _import(args: argparse.Namespace, who: Principal) -> int:
     _print_json(
-        finance.import_statement(
-            who,
-            args.account,
-            Path(args.file),
-            args.date_format,
-        )
+        finance.import_statement(who, args.account, Path(args.file), args.date_format)
     )
     return 0
 
@@ -152,11 +146,7 @@ def _report(args: argparse.Namespace, who: Principal) -> int:
 # Price handlers
 def _prices_add(args: argparse.Namespace, who: Principal) -> int:
     product_id = prices.add_product(
-        who,
-        args.name,
-        args.url,
-        args.selector,
-        args.target,
+        who, args.name, args.url, args.selector, args.target
     )
     _print_json({"id": product_id, "name": args.name})
     return 0
@@ -184,47 +174,6 @@ def _prices_remove(args: argparse.Namespace, who: Principal) -> int:
     return 0
 
 
-# Administration handlers
-def _admin_migrate(args: argparse.Namespace, who: None) -> int:
-    applied = migrations.migrate(
-        load_admin_config(),
-        Path(args.directory),
-        Path(args.grants) if args.grants else None,
-        args.app_host,
-    )
-    _print_json({"applied": applied})
-    return 0
-
-
-def _admin_bootstrap(args: argparse.Namespace, who: None) -> int:
-    auth.bootstrap_admin(
-        load_admin_config(),
-        args.username,
-        _read_new_password(args),
-    )
-    _print_json({"admin_created": args.username})
-    return 0
-
-
-def _money_or(value: Any, fallback: str) -> str:
-    return format_pence(int(value)) if value is not None else fallback
-
-
-def _summary(args: argparse.Namespace, who: Principal) -> int:
-    _print_report(finance.monthly_report(who, args.month or _current_month()))
-    print("\nPrice watchlist:")
-
-    for row in prices.watchlist_status(who):
-        print(
-            f"  {row['name']:<24} "
-            f"now {_money_or(row['latest_pence'], 'n/a'):>10}"
-            f"  target {_money_or(row['target_price_pence'], 'none'):>10}"
-            f"  lowest {_money_or(row['lowest_pence'], 'n/a'):>10}"
-        )
-
-    return 0
-
-
 # Audit handlers
 def _audit_verify(args: argparse.Namespace, who: Principal) -> int:
     result = audit.verify(who)
@@ -239,9 +188,9 @@ def _audit_export(args: argparse.Namespace, who: Principal) -> int:
     return 0
 
 
-# User management handlers
+# User management handlers (admin role)
 def _read_new_password(args: argparse.Namespace) -> str:
-    """Read a new password from an environment variable or confirmed prompt."""
+    """Read a new password from an environment variable or a confirmed prompt."""
     if args.password_env:
         value = os.environ.get(args.password_env, "")
         if not value:
@@ -260,19 +209,8 @@ def _read_new_password(args: argparse.Namespace) -> str:
 
 
 def _user_add(args: argparse.Namespace, who: Principal) -> int:
-    user_id = auth.add_user(
-        who,
-        args.username,
-        _read_new_password(args),
-        args.role,
-    )
-    _print_json(
-        {
-            "id": user_id,
-            "username": args.username,
-            "role": args.role,
-        }
-    )
+    user_id = auth.add_user(who, args.username, _read_new_password(args), args.role)
+    _print_json({"id": user_id, "username": args.username, "role": args.role})
     return 0
 
 
@@ -288,12 +226,84 @@ def _user_deactivate(args: argparse.Namespace, who: Principal) -> int:
 
 
 def _user_set_password(args: argparse.Namespace, who: Principal) -> int:
-    auth.set_password(
-        who,
-        args.username,
-        _read_new_password(args),
-    )
+    auth.set_password(who, args.username, _read_new_password(args))
     _print_json({"password_set": args.username})
+    return 0
+
+
+# Administration handlers (database administrator credentials, no sign-in)
+def _admin_migrate(args: argparse.Namespace, who: None) -> int:
+    applied = migrations.migrate(
+        load_admin_config(),
+        Path(args.directory),
+        Path(args.grants) if args.grants else None,
+        args.app_host,
+    )
+    _print_json({"applied": applied})
+    return 0
+
+
+def _admin_bootstrap(args: argparse.Namespace, who: None) -> int:
+    auth.bootstrap_admin(load_admin_config(), args.username, _read_new_password(args))
+    _print_json({"admin_created": args.username})
+    return 0
+
+
+def _admin_backup(args: argparse.Namespace, who: None) -> int:
+    recipient = args.recipient or os.environ.get("BACKUP_AGE_RECIPIENT", "")
+    if not recipient:
+        raise ConfigError("Give --recipient or set BACKUP_AGE_RECIPIENT")
+    cfg = load_admin_config()
+    result = backup.create_backup(
+        cfg, Path(args.directory), recipient, args.keep, args.docker_service
+    )
+    if args.verify:
+        identity = args.identity or os.environ.get("BACKUP_AGE_IDENTITY", "")
+        if not identity:
+            raise ConfigError("--verify needs --identity or BACKUP_AGE_IDENTITY")
+        check = backup.verify_backup(
+            cfg,
+            Path(args.directory) / str(result["file"]),
+            Path(identity),
+            args.docker_service,
+        )
+        result["verified"] = check.ok
+        if not check.ok:
+            _print_json({**result, "differences": check.differences})
+            return EXIT_ERROR
+    _print_json(result)
+    return 0
+
+
+def _admin_verify_backup(args: argparse.Namespace, who: None) -> int:
+    identity = args.identity or os.environ.get("BACKUP_AGE_IDENTITY", "")
+    if not identity:
+        raise ConfigError("Give --identity or set BACKUP_AGE_IDENTITY")
+    check = backup.verify_backup(
+        load_admin_config(),
+        Path(args.file),
+        Path(identity),
+        args.docker_service,
+        args.allow_drift,
+    )
+    _print_json(asdict(check))
+    return 0 if check.ok else EXIT_ERROR
+
+
+def _money_or(value: Any, fallback: str) -> str:
+    return format_pence(int(value)) if value is not None else fallback
+
+
+def _summary(args: argparse.Namespace, who: Principal) -> int:
+    _print_report(finance.monthly_report(who, args.month or _current_month()))
+    print("\nPrice watchlist:")
+    for row in prices.watchlist_status(who):
+        print(
+            f"  {row['name']:<24} "
+            f"now {_money_or(row['latest_pence'], 'n/a'):>10}"
+            f"  target {_money_or(row['target_price_pence'], 'none'):>10}"
+            f"  lowest {_money_or(row['lowest_pence'], 'n/a'):>10}"
+        )
     return 0
 
 
@@ -301,15 +311,12 @@ def _add_password_source(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--password-env",
         metavar="VAR",
-        help=("Read the new password from this environment variable (default: prompt)"),
+        help="Read the new password from this environment variable (default: prompt)",
     )
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="moneytrack",
-        description=__doc__,
-    )
+    parser = argparse.ArgumentParser(prog="moneytrack", description=__doc__)
     top = parser.add_subparsers(dest="domain", required=True)
 
     # Finance
@@ -325,24 +332,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.set_defaults(handler=_add_category)
 
-    p = fsub.add_parser(
-        "add-rule",
-        help="Categorise descriptions containing text",
-    )
+    p = fsub.add_parser("add-rule", help="Categorise descriptions containing text")
     p.add_argument("category")
     p.add_argument("pattern")
     p.set_defaults(handler=_add_rule)
 
-    p = fsub.add_parser(
-        "set-budget",
-        help="Set or change a category's monthly budget",
-    )
+    p = fsub.add_parser("set-budget", help="Set or change a category's monthly budget")
     p.add_argument("category")
-    p.add_argument(
-        "amount",
-        type=_pence_arg,
-        help="Pounds, for example 250.00",
-    )
+    p.add_argument("amount", type=_pence_arg, help="Pounds, for example 250.00")
     p.set_defaults(handler=_set_budget)
 
     p = fsub.add_parser("budgets", help="List monthly budgets")
@@ -371,16 +368,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--date-format", default="%Y-%m-%d")
     p.set_defaults(handler=_import)
 
-    p = fsub.add_parser(
-        "apply-rules",
-        help="Categorise existing transactions",
-    )
+    p = fsub.add_parser("apply-rules", help="Categorise existing transactions")
     p.set_defaults(handler=_apply_rules)
 
-    p = fsub.add_parser(
-        "transactions",
-        help="List recent transactions",
-    )
+    p = fsub.add_parser("transactions", help="List recent transactions")
     p.add_argument("--limit", type=int, default=50)
     p.add_argument("--offset", type=int, default=0)
     p.set_defaults(handler=_transactions)
@@ -396,16 +387,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = psub.add_parser("add", help="Track a product")
     p.add_argument("name")
     p.add_argument("url")
-    p.add_argument(
-        "--selector",
-        required=True,
-        help="CSS selector for the price",
-    )
-    p.add_argument(
-        "--target",
-        type=_pence_arg,
-        help="Alert at or below this price",
-    )
+    p.add_argument("--selector", required=True, help="CSS selector for the price")
+    p.add_argument("--target", type=_pence_arg, help="Alert at or below this price")
     p.set_defaults(handler=_prices_add)
 
     p = psub.add_parser("check", help="Fetch current prices")
@@ -423,66 +406,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.set_defaults(handler=_prices_remove)
 
-    # Administration
-    adm = top.add_parser(
-        "admin",
-        help="Administration (uses ADMIN_DB_* credentials)",
-    )
-    asub = adm.add_subparsers(dest="command", required=True)
-
-    p = asub.add_parser("migrate", help="Apply pending SQL migrations")
-    p.add_argument("--directory", default="sql/migrations")
-    p.add_argument("--grants", help="Grants script to run after the migrations")
-    p.add_argument(
-        "--app-host",
-        default="localhost",
-        help="Host of the application user",
-    )
-    p.set_defaults(handler=_admin_migrate)
-
-    p = asub.add_parser(
-        "bootstrap",
-        help="Create the first admin user",
-    )
-    p.add_argument("username")
-    _add_password_source(p)
-    p.set_defaults(handler=_admin_bootstrap)
-
-    # Audit
-    aud = top.add_parser(
-        "audit",
-        help="Audit log integrity (admin role)",
-    )
+    aud = top.add_parser("audit", help="Audit log integrity (admin role)")
     usub = aud.add_subparsers(dest="command", required=True)
 
     p = usub.add_parser(
-        "verify",
-        help="Check the audit hash chain (exit 5 if tampered)",
+        "verify", help="Check the audit hash chain (exit 5 if tampered)"
     )
     p.set_defaults(handler=_audit_verify)
 
-    p = usub.add_parser(
-        "export",
-        help="Print chained audit rows as JSON lines",
-    )
+    p = usub.add_parser("export", help="Print chained audit rows as JSON lines")
     p.add_argument("--after-id", type=int, default=0)
     p.add_argument("--limit", type=int, default=1000)
     p.set_defaults(handler=_audit_export)
 
-    # User management
-    usr = top.add_parser(
-        "user",
-        help="User management (admin role)",
-    )
+    usr = top.add_parser("user", help="User management (admin role)")
     ssub = usr.add_subparsers(dest="command", required=True)
 
     p = ssub.add_parser("add", help="Create a user")
     p.add_argument("username")
-    p.add_argument(
-        "--role",
-        choices=["viewer", "editor", "admin"],
-        required=True,
-    )
+    p.add_argument("--role", choices=["viewer", "editor", "admin"], required=True)
     _add_password_source(p)
     p.set_defaults(handler=_user_add)
 
@@ -493,30 +435,62 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("username")
     p.set_defaults(handler=_user_deactivate)
 
-    p = ssub.add_parser(
-        "set-password",
-        help="Reset a password and clear any lock",
-    )
+    p = ssub.add_parser("set-password", help="Reset a password and clear any lock")
     p.add_argument("username")
     _add_password_source(p)
     p.set_defaults(handler=_user_set_password)
 
-    # Summary
-    summary = top.add_parser(
-        "summary",
-        help="Monthly spend plus price watchlist",
+    adm = top.add_parser("admin", help="Administration (uses ADMIN_DB_* credentials)")
+    asub = adm.add_subparsers(dest="command", required=True)
+
+    p = asub.add_parser("migrate", help="Apply pending SQL migrations")
+    p.add_argument("--directory", default="sql/migrations")
+    p.add_argument("--grants", help="Grants script to run after the migrations")
+    p.add_argument(
+        "--app-host", default="localhost", help="Host of the application user"
     )
-    summary.add_argument(
-        "--month",
-        help="YYYY-MM (default: current month)",
+    p.set_defaults(handler=_admin_migrate)
+
+    p = asub.add_parser("backup", help="Create an encrypted, rotated database backup")
+    p.add_argument("--directory", default="backups")
+    p.add_argument("--recipient", help="age public key (or set BACKUP_AGE_RECIPIENT)")
+    p.add_argument(
+        "--keep", type=int, default=backup.DEFAULT_KEEP, help="Backups to keep"
     )
-    summary.set_defaults(handler=_summary)
+    p.add_argument("--docker-service", help="Run mysqldump inside this Compose service")
+    p.add_argument(
+        "--verify", action="store_true", help="Restore and check it straight away"
+    )
+    p.add_argument("--identity", help="age identity file, for --verify")
+    p.set_defaults(handler=_admin_backup)
+
+    p = asub.add_parser(
+        "verify-backup", help="Restore a backup into a scratch database"
+    )
+    p.add_argument("file")
+    p.add_argument("--identity", help="age identity file (or set BACKUP_AGE_IDENTITY)")
+    p.add_argument(
+        "--docker-service", help="Run the checks inside this Compose service"
+    )
+    p.add_argument(
+        "--allow-drift", action="store_true", help="Do not fail if counts differ"
+    )
+    p.set_defaults(handler=_admin_verify_backup)
+
+    p = asub.add_parser("bootstrap", help="Create the first admin user")
+    p.add_argument("username")
+    _add_password_source(p)
+    p.set_defaults(handler=_admin_bootstrap)
+
+    p = top.add_parser("summary", help="Monthly spend plus price watchlist")
+    p.add_argument("--month", help="YYYY-MM (default: current month)")
+    p.set_defaults(handler=_summary)
 
     return parser
 
 
 def _sign_in() -> Principal:
-    """Authenticate using environment credentials or a terminal prompt."""
+    """Authenticate from MONEYTRACK_USER and a password from the environment or prompt."""
     username = os.environ.get("MONEYTRACK_USER", "").strip()
 
     if not username:

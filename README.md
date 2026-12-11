@@ -19,6 +19,7 @@ Built with Python 3.11+ and MySQL 8, following secure coding practice aligned to
 - [Configuration](#configuration)
 - [Project structure](#project-structure)
 - [Security](#security)
+- [Backups](#backups)
 - [Maintenance: reproducible builds](#maintenance-reproducible-builds)
 - [Contributing](#contributing)
 - [Troubleshooting](#troubleshooting)
@@ -430,6 +431,8 @@ All settings come from environment variables (a `.env` file is loaded automatica
 | `SMTP_SECURITY` | `starttls` | `starttls` or `ssl`; plain text is not supported |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | none | Set both or neither |
 | `SMTP_FROM`, `SMTP_TO` | none (required with `SMTP_HOST`) | Sender and recipient addresses |
+| `BACKUP_AGE_RECIPIENT` | none | age public key that backups are encrypted for |
+| `BACKUP_AGE_IDENTITY` | none | Path to the age private key, used only by `verify-backup` and `backup --verify` |
 | `LOG_LEVEL` | `WARNING` | Python logging level |
 | `MYSQL_ROOT_PASSWORD` | none | Docker Compose only |
 | `MONEYTRACK_DB_PASSWORD` | none | Docker Compose only |
@@ -447,6 +450,7 @@ moneytrack/
     config.py                    Environment configuration
     db.py                        TLS connection pool and transactions
     migrations.py, sqlscript.py  Migration runner and SQL script splitter
+    backup.py                    Encrypted backups and verified restore
     money.py                     Exact pence parsing and formatting
     mailer.py                    TLS-only alert email sender
     validation.py                Allow-list input validation
@@ -479,6 +483,38 @@ The code follows three layers: the CLI calls a service layer (validation and bus
 Sign-in attempts for unknown user names are audited but cannot be rate limited per user; per-address limiting belongs in front of any network API.
 
 **Reporting a vulnerability:** do not open a public issue. Contact the maintainers privately and include steps to reproduce.
+
+## Backups
+
+Backups are encrypted with [age](https://age-encryption.org) as they are written: the database dump is piped straight into `age`, so an unencrypted copy never touches the disk. The server needs only the **public** key; keep the private key offline.
+
+```bash
+# Once, on a trusted machine (not the server)
+age-keygen -o backup-key.txt          # prints the public key (age1...); keep this file offline, mode 0600
+```
+
+```bash
+# On the server
+export BACKUP_AGE_RECIPIENT='age1...'   # the public key only
+moneytrack admin backup --directory /var/backups/moneytrack --keep 14
+```
+
+- Needs `mysqldump` and `age` on the machine, and the administrative credentials (`ADMIN_DB_USER`, `ADMIN_DB_PASSWORD`). The password is passed to the tools in an environment variable, never on a command line.
+- The folder is created with mode 0700 and refused if others can read it; files are mode 0600 and named `moneytrack-YYYYMMDDTHHMMSSZ.sql.age`. A half-written file is removed on failure.
+- After a successful backup only the newest `--keep` files (default 7) are kept.
+- With Docker: `moneytrack admin backup --docker-service db` runs `mysqldump` inside the `db` container (from the project folder) and encrypts on the host.
+
+### Prove a backup can be restored
+
+A backup you have never restored is a hope, not a backup. `verify-backup` decrypts the file with your private key, restores it into a scratch database, compares the row count of every table and the number of triggers with the live database, and always drops the scratch database afterwards:
+
+```bash
+moneytrack admin verify-backup /var/backups/moneytrack/moneytrack-20261209T080000Z.sql.age \
+    --identity /secure/backup-key.txt
+moneytrack admin backup --verify --identity /secure/backup-key.txt   # back up, then check immediately
+```
+
+By default any difference fails (exit code 1). Right after a backup the counts should match; for an older backup, changes since then are expected, so add `--allow-drift` to report them without failing. A wrong key or a damaged file fails with the tool's message. The identity file must be mode 0600.
 
 ## Maintenance: reproducible builds
 
