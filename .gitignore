@@ -11,3 +11,5 @@ data/
 certs/
 *.pem
 *.key
+backups/
+*.age

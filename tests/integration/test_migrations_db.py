@@ -86,7 +86,8 @@ def test_application_user_cannot_read_migration_history(app_cursor):
     assert excinfo.value.errno == 1142
 
 
-def test_grants_without_existing_user_give_a_clear_error(scratch):
+def test_grants_to_an_unknown_user_fail_and_name_the_file(scratch, monkeypatch):
+    monkeypatch.setenv("MONEYTRACK_DB_PASSWORD", "integration-test-only-password")
     cfg, directory, _ = scratch
     _write(directory, "001_a.sql", "CREATE TABLE a (id INT PRIMARY KEY);\n")
     (directory / "extra").mkdir()
@@ -94,5 +95,7 @@ def test_grants_without_existing_user_give_a_clear_error(scratch):
     grants.write_text(
         "GRANT SELECT ON moneytrack_migration_test.a TO 'no_such_user'@'localhost';\n"
     )
-    with pytest.raises(MigrationError, match="does the application user exist"):
+    with pytest.raises(
+        MigrationError, match=r"Applying grants\.sql failed: .*create a user"
+    ):
         migrations.migrate(cfg, directory, grants_file=grants)

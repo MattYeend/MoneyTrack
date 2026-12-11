@@ -19,6 +19,7 @@ Built with Python 3.11+ and MySQL 8, following secure coding practice aligned to
 - [Configuration](#configuration)
 - [Project structure](#project-structure)
 - [Security](#security)
+- [Backups](#backups)
 - [Maintenance: reproducible builds](#maintenance-reproducible-builds)
 - [Contributing](#contributing)
 - [Troubleshooting](#troubleshooting)
@@ -264,7 +265,18 @@ Edit `.env` and set:
 - `MONEYTRACK_DB_PASSWORD`: the application user password (letters and digits only, which `openssl rand -hex` gives you)
 - `PRICE_ALLOWED_DOMAINS`: the retailer domains you want to allow
 
-### 2. Start the database
+### 2. Create certificates and start the database
+
+MySQL is configured to accept **only** TLS connections, and the tool verifies the server certificate and its host name against a private CA that you generate once:
+
+```bash
+./scripts/generate_certs.sh        # creates certs/ (git-ignored): ca.pem, server-cert.pem, server-key.pem, ca-key.pem
+mv certs/ca-key.pem ~/offline-backup/   # only needed to issue new server certificates
+```
+
+The server certificate names `db` (the Compose service) and `localhost`, and is valid for one year: run the script again (after removing `certs/`) and restart the database to renew it. The key is copied into the MySQL container with owner `mysql` and mode 0600 on every start. Never commit or share anything in `certs/` except `ca.pem` (which is public).
+
+### 3. Start the database
 
 ```bash
 mkdir -p data
@@ -281,7 +293,7 @@ docker compose run --rm migrate
 
 Run the same command after pulling a release that adds migrations.
 
-### 3. Create the first user
+### 4. Create the first user
 
 ```bash
 export BOOTSTRAP_PASSWORD='<at least 12 characters>'
@@ -292,7 +304,7 @@ unset BOOTSTRAP_PASSWORD
 
 Then set `MONEYTRACK_USER=alice` and `MONEYTRACK_PASSWORD=...` in `.env` (mode 0600) so the `app` service can sign in.
 
-### 4. Build and run commands
+### 5. Build and run commands
 
 ```bash
 docker compose build app
@@ -306,7 +318,7 @@ docker compose run --rm app summary
 
 Anything after `app` is passed straight to the `moneytrack` command.
 
-### 5. Import a statement
+### 6. Import a statement
 
 Put the CSV in the `data/` folder (it is mounted read-only at `/data`):
 
@@ -315,13 +327,13 @@ cp ~/Downloads/statement.csv data/
 docker compose run --rm app finance import "Current account" /data/statement.csv
 ```
 
-### 6. Schedule price checks
+### 7. Schedule price checks
 
 ```bash
 0 */6 * * * cd /path/to/moneytrack && docker compose run --rm app prices check >> ~/moneytrack-prices.log 2>&1
 ```
 
-### 7. Stop, back up and reset
+### 8. Stop, back up and reset
 
 ```bash
 docker compose stop                       # stop, keep data
@@ -406,7 +418,7 @@ All settings come from environment variables (a `.env` file is loaded automatica
 | `DB_NAME` | none (required) | Database name |
 | `DB_POOL_SIZE` | `5` | Connection pool size (1 to 32) |
 | `DB_SSL_DISABLED` | `false` | Set `true` only for local development |
-| `DB_SSL_CA` | empty | Path to a CA certificate; enables certificate verification |
+| `DB_SSL_CA` | empty | Path to the CA certificate. When set, the certificate chain **and** the server host name (`DB_HOST` must appear in the certificate) are verified |
 | `MONEYTRACK_USER` | none (required except `admin`) | User name to sign in as |
 | `MONEYTRACK_PASSWORD` | prompt | Password for that user (prompted for when unset in a terminal) |
 | `PRICE_ALLOWED_DOMAINS` | none (required for prices) | Comma-separated domains the fetcher may contact |
@@ -419,6 +431,8 @@ All settings come from environment variables (a `.env` file is loaded automatica
 | `SMTP_SECURITY` | `starttls` | `starttls` or `ssl`; plain text is not supported |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | none | Set both or neither |
 | `SMTP_FROM`, `SMTP_TO` | none (required with `SMTP_HOST`) | Sender and recipient addresses |
+| `BACKUP_AGE_RECIPIENT` | none | age public key that backups are encrypted for |
+| `BACKUP_AGE_IDENTITY` | none | Path to the age private key, used only by `verify-backup` and `backup --verify` |
 | `LOG_LEVEL` | `WARNING` | Python logging level |
 | `MYSQL_ROOT_PASSWORD` | none | Docker Compose only |
 | `MONEYTRACK_DB_PASSWORD` | none | Docker Compose only |
@@ -429,12 +443,14 @@ All settings come from environment variables (a `.env` file is loaded automatica
 moneytrack/
   .github/workflows/ci.yml       CI: lint, Bandit, pip-audit, tests, Docker build
   docker/initdb/                 First-start MySQL user creation for Docker
+  docker/mysql-entrypoint.sh     Installs the TLS key with the right owner and mode
   sql/migrations/                Numbered schema migrations
   sql/002_app_grants.sql         Least-privilege grants (applied after migrations)
   src/moneytrack/
     config.py                    Environment configuration
     db.py                        TLS connection pool and transactions
     migrations.py, sqlscript.py  Migration runner and SQL script splitter
+    backup.py                    Encrypted backups and verified restore
     money.py                     Exact pence parsing and formatting
     mailer.py                    TLS-only alert email sender
     validation.py                Allow-list input validation
@@ -464,9 +480,41 @@ The code follows three layers: the CLI calls a service layer (validation and bus
 - Price fetching is restricted to allow-listed HTTPS domains and refuses non-public addresses. The host is resolved once and the connection is pinned to that checked IP address (TLS is still verified against the real hostname), which defeats DNS rebinding. Proxy environment variables are ignored for price fetches.
 - Database and network errors are logged, never shown to the user.
 
-Known limitations are listed in the build guide, including self-signed TLS in the Docker MySQL image. Sign-in attempts for unknown user names are audited but cannot be rate limited per user; per-address limiting belongs in front of any network API.
+Sign-in attempts for unknown user names are audited but cannot be rate limited per user; per-address limiting belongs in front of any network API.
 
 **Reporting a vulnerability:** do not open a public issue. Contact the maintainers privately and include steps to reproduce.
+
+## Backups
+
+Backups are encrypted with [age](https://age-encryption.org) as they are written: the database dump is piped straight into `age`, so an unencrypted copy never touches the disk. The server needs only the **public** key; keep the private key offline.
+
+```bash
+# Once, on a trusted machine (not the server)
+age-keygen -o backup-key.txt          # prints the public key (age1...); keep this file offline, mode 0600
+```
+
+```bash
+# On the server
+export BACKUP_AGE_RECIPIENT='age1...'   # the public key only
+moneytrack admin backup --directory /var/backups/moneytrack --keep 14
+```
+
+- Needs `mysqldump` and `age` on the machine, and the administrative credentials (`ADMIN_DB_USER`, `ADMIN_DB_PASSWORD`). The password is passed to the tools in an environment variable, never on a command line.
+- The folder is created with mode 0700 and refused if others can read it; files are mode 0600 and named `moneytrack-YYYYMMDDTHHMMSSZ.sql.age`. A half-written file is removed on failure.
+- After a successful backup only the newest `--keep` files (default 7) are kept.
+- With Docker: `moneytrack admin backup --docker-service db` runs `mysqldump` inside the `db` container (from the project folder) and encrypts on the host.
+
+### Prove a backup can be restored
+
+A backup you have never restored is a hope, not a backup. `verify-backup` decrypts the file with your private key, restores it into a scratch database, compares the row count of every table and the number of triggers with the live database, and always drops the scratch database afterwards:
+
+```bash
+moneytrack admin verify-backup /var/backups/moneytrack/moneytrack-20261209T080000Z.sql.age \
+    --identity /secure/backup-key.txt
+moneytrack admin backup --verify --identity /secure/backup-key.txt   # back up, then check immediately
+```
+
+By default any difference fails (exit code 1). Right after a backup the counts should match; for an older backup, changes since then are expected, so add `--allow-drift` to report them without failing. A wrong key or a damaged file fails with the tool's message. The identity file must be mode 0600.
 
 ## Maintenance: reproducible builds
 
@@ -577,4 +625,4 @@ Reference the issue (`Closes #12`) and tick the checklist below.
 
 ## Licence
 
-Using the MIT Licence.
+Under the MIT Licence.

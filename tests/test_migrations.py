@@ -70,17 +70,21 @@ def test_grants_host_validated(tmp_path, host):
         migrations.apply_grants(object(), grants, host)
 
 
-def test_grants_host_is_rewritten(tmp_path):
+def test_grants_host_is_rewritten(tmp_path, monkeypatch):
+    monkeypatch.setenv("MONEYTRACK_DB_PASSWORD", "unit-test-only-password")
     grants = tmp_path / "grants.sql"
     grants.write_text("GRANT SELECT ON a.b TO 'moneytrack_app'@'localhost';\n")
     executed: list[str] = []
 
     class Cursor:
-        def execute(self, statement):
+        def execute(self, statement, params=None):
             executed.append(statement)
 
     migrations.apply_grants(Cursor(), grants, "%")
-    assert executed == ["GRANT SELECT ON a.b TO 'moneytrack_app'@'%'"]
+
+    grant_statements = [s for s in executed if s.startswith("GRANT")]
+    assert grant_statements == ["GRANT SELECT ON a.b TO 'moneytrack_app'@'%'"]
+    assert not any("localhost" in s for s in executed)
 
 
 def _env(monkeypatch, **values):
@@ -125,3 +129,35 @@ def test_admin_password_not_in_repr(monkeypatch):
         DB_HOST="h",
     )
     assert "super-secret" not in repr(config.load_admin_config())
+
+
+def test_grants_require_the_application_password(tmp_path, monkeypatch):
+    monkeypatch.delenv("MONEYTRACK_DB_PASSWORD", raising=False)
+    grants = tmp_path / "grants.sql"
+    grants.write_text("GRANT SELECT ON a.b TO 'moneytrack_app'@'localhost';\n")
+
+    class Cursor:
+        def execute(self, statement, params=None):
+            raise AssertionError("No SQL may run without a password")
+
+    with pytest.raises(migrations.MigrationError, match="MONEYTRACK_DB_PASSWORD"):
+        migrations.apply_grants(Cursor(), grants, "%")
+
+
+def test_create_user_passes_the_password_as_a_bind_parameter(tmp_path, monkeypatch):
+    monkeypatch.setenv("MONEYTRACK_DB_PASSWORD", "unit-test-only-password")
+    grants = tmp_path / "grants.sql"
+    grants.write_text("GRANT SELECT ON a.b TO 'moneytrack_app'@'localhost';\n")
+    calls: list[tuple[str, object]] = []
+
+    class Cursor:
+        def execute(self, statement, params=None):
+            calls.append((statement, params))
+
+    migrations.apply_grants(Cursor(), grants, "%")
+
+    create_user = [c for c in calls if c[0].startswith("CREATE USER")]
+    assert len(create_user) == 1
+    statement, params = create_user[0]
+    assert "unit-test-only-password" not in statement
+    assert params == ("unit-test-only-password",)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,24 +88,41 @@ def connect_admin(cfg: AdminConfig) -> Any:
     if not cfg.ssl_disabled and cfg.ssl_ca:
         options["ssl_ca"] = cfg.ssl_ca
         options["ssl_verify_cert"] = True
+        options["ssl_verify_identity"] = True  # the certificate must name this host
     return mysql.connector.connect(**options)
 
 
 def apply_grants(cursor: Any, grants_file: Path, app_host: str) -> None:
-    """Run a grants script, rewriting the host of the application user."""
+    """Ensure the application user exists, then apply its grants."""
     if not HOST_PATTERN.fullmatch(app_host):
         raise MigrationError("Application host contains invalid characters")
+
+    app_password = os.environ.get("MONEYTRACK_DB_PASSWORD")
+    if not app_password:
+        raise MigrationError("MONEYTRACK_DB_PASSWORD must be set to apply grants")
+
+    user = f"'moneytrack_app'@'{app_host}'"
+
     text = grants_file.read_text(encoding="utf-8").replace(
         "'localhost'", f"'{app_host}'"
     )
+
     try:
+        cursor.execute(
+            f"CREATE USER IF NOT EXISTS {user} "
+            "IDENTIFIED WITH caching_sha2_password BY %s REQUIRE SSL",
+            (app_password,),
+        )
+        cursor.execute(
+            f"ALTER USER {user} "
+            "IDENTIFIED WITH caching_sha2_password BY %s REQUIRE SSL",
+            (app_password,),
+        )
+
         for statement in split_statements(text):
             cursor.execute(statement)
     except MySQLError as exc:
-        raise MigrationError(
-            f"Applying {grants_file.name} failed (does the application user exist?): "
-            f"{exc.msg}"
-        ) from exc
+        raise MigrationError(f"Applying {grants_file.name} failed: {exc.msg}") from exc
 
 
 def migrate(

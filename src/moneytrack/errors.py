@@ -35,3 +35,7 @@ class PermissionDeniedError(MoneyTrackError):
 
 class MailError(MoneyTrackError):
     """An alert email could not be built or sent."""
+
+
+class BackupError(MoneyTrackError):
+    """A backup or restore check could not be completed safely."""
