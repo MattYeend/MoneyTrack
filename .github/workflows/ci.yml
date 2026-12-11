@@ -66,9 +66,7 @@ jobs:
       - run: ./scripts/docker_smoke_test.sh
 
   image-pins:
-    # Enable by setting the repository variable REQUIRE_IMAGE_DIGESTS to "true"
-    # after running `python scripts/pin_image_digests.py` once and committing.
-    if: ${{ vars.REQUIRE_IMAGE_DIGESTS == 'true' }}
+    # Fails if a base image loses its digest. Fix: python scripts/pin_image_digests.py
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
