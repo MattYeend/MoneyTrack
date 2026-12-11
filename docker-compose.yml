@@ -1,3 +1,4 @@
+
 name: moneytrack
 
 services:
@@ -100,6 +101,7 @@ services:
       DB_SSL_CA: /run/certs/ca.pem
       ADMIN_DB_USER: root
       ADMIN_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MONEYTRACK_DB_PASSWORD: ${MONEYTRACK_DB_PASSWORD:?Set MONEYTRACK_DB_PASSWORD in .env}
       LOG_LEVEL: ${LOG_LEVEL:-WARNING}
     volumes:
       - ./sql:/sql:ro
@@ -119,5 +121,5 @@ volumes:
 
 networks:
   backend:
-    internal: false
+    internal: true
   egress: {}
