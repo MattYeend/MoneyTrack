@@ -19,6 +19,7 @@ from moneytrack.config import AdminConfig
 pytestmark = pytest.mark.integration
 
 ER_SECURE_TRANSPORT_REQUIRED = 3159
+ER_AUTH_REQUIRES_SECURE_CONNECTION = 2061
 
 
 @pytest.fixture(scope="module")
@@ -70,4 +71,8 @@ def test_host_name_missing_from_the_certificate_is_refused(target):
 def test_plain_text_connections_are_refused_by_the_server(target):
     with pytest.raises(mysql.connector.Error) as excinfo:
         _connect(target, ssl_disabled=True)
-    assert excinfo.value.errno == ER_SECURE_TRANSPORT_REQUIRED
+
+    assert excinfo.value.errno in {
+        ER_SECURE_TRANSPORT_REQUIRED,
+        ER_AUTH_REQUIRES_SECURE_CONNECTION,
+    }

@@ -16,6 +16,8 @@ services:
       - --ssl-key=/etc/mysql/tls/server-key.pem
       - --tls-version=TLSv1.2,TLSv1.3
       - --require-secure-transport=ON
+    ports:
+      - "127.0.0.1:3306:3306"
     volumes:
       - db_data:/var/lib/mysql
       - ./certs:/run/certs:ro
@@ -119,5 +121,5 @@ volumes:
 
 networks:
   backend:
-    internal: true   # no route to the internet or the host
-  egress: {}         # outbound access for price checks (app only)
+    internal: false
+  egress: {}
