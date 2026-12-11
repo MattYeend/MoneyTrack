@@ -22,6 +22,7 @@ jobs:
       - name: Lock files match pyproject.toml
         run: |
           ./scripts/update_locks.sh
+          git ls-files --error-unmatch requirements.lock requirements-dev.lock
           git diff --exit-code -- requirements.lock requirements-dev.lock
       - run: ruff check .
       - run: ruff format --check .
