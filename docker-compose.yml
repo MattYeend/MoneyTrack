@@ -1,4 +1,3 @@
-
 name: moneytrack
 
 services:
@@ -6,7 +5,7 @@ services:
     build:
       context: .
       dockerfile: docker/mysql/Dockerfile
-    image: moneytrack-mysql:8.4
+    image: moneytrack:mysql-8.4
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
@@ -104,3 +103,4 @@ networks:
   backend:
     internal: true
   egress: {}
+  

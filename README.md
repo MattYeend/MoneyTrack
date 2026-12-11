@@ -19,6 +19,7 @@ Built with Python 3.11+ and MySQL 8, following secure coding practice aligned to
 - [Configuration](#configuration)
 - [Project structure](#project-structure)
 - [Security](#security)
+- [Maintenance: reproducible builds](#maintenance-reproducible-builds)
 - [Contributing](#contributing)
 - [Troubleshooting](#troubleshooting)
 
@@ -125,30 +126,21 @@ Then, inside the MySQL prompt:
 CREATE USER 'moneytrack_app'@'localhost' IDENTIFIED BY '<paste the password>' REQUIRE SSL;
 ```
 
-The user has no `GRANT ALL`, no DDL rights and only `SELECT` and `INSERT` on the audit log.
-
 ### 3. Create the schema and grants
 
-Migrations run as a separate administrative database user, never as the application user.
-
-Set `ADMIN_DB_USER` and `ADMIN_DB_PASSWORD` in `.env` (see step 4), then run:
+Migrations run as a separate administrative database user, never as the application user. Set `ADMIN_DB_USER` and `ADMIN_DB_PASSWORD` in `.env` (see step 4), then:
 
 ```bash
 moneytrack admin migrate --grants sql/002_app_grants.sql
 ```
 
-The migration runner:
+This creates the database if needed, applies `sql/migrations/NNN_description.sql` in order, records each file's version and SHA-256 checksum in `schema_migrations`, and then applies the least-privilege grants. Running it again applies only new migrations. A migration that was edited after it was applied is refused: add a new numbered file instead.
 
-- Creates the database if it does not already exist.
-- Applies numbered migrations from `sql/migrations/` in order.
-- Records each applied migration and its SHA-256 checksum in `schema_migrations`.
-- Applies the application user's least-privilege grants after the migrations.
-
-Subsequent runs only apply new migrations. If an already-applied migration has changed, the runner refuses to continue. Add a new numbered migration file instead of editing a released migration.
+MySQL commits schema changes (DDL) implicitly, so a migration cannot be wrapped in one rollback-able transaction. A migration is recorded only after all of its statements succeed, and a failure names the file. Write migrations so they can safely be re-run after a partial failure (`IF NOT EXISTS`, `DROP ... IF EXISTS`).
 
 If MySQL rejects trigger creation with error 1419 (binary logging enabled), ask your DBA to enable `log_bin_trust_function_creators`.
 
-The administrative database user needs the privileges required to create the database, apply schema changes and manage grants. Keep those credentials separate from the application user's credentials and do not use the administrative account for normal application commands.
+The application user has no `GRANT ALL`, no DDL rights and only `SELECT` and `INSERT` on the audit log.
 
 ### 4. Configure
 
@@ -159,9 +151,8 @@ chmod 600 .env
 
 Edit `.env` and set at least:
 
-- `DB_PASSWORD`: the application user's password
-- `ADMIN_DB_USER`: the administrative database user
-- `ADMIN_DB_PASSWORD`: the administrative database user's password
+- `DB_PASSWORD`: the password you generated
+- `ADMIN_DB_USER` and `ADMIN_DB_PASSWORD`: a MySQL administrator that is **not** the application user (used only by `admin migrate`)
 - `PRICE_ALLOWED_DOMAINS`: comma-separated retailer domains, for example `shop.example.com`
 
 `.env` is git-ignored. Never commit it.
@@ -201,7 +192,7 @@ For scheduled jobs, create a dedicated **editor** user and keep its password in 
 
 Statement CSVs need `date`, `description` and `amount` columns (negative amounts are spending):
 
-```csv
+```
 date,description,amount
 2026-12-01,TESCO STORES 1234,-23.45
 2026-12-01,SALARY ACME LTD,2500.00
@@ -264,10 +255,8 @@ Docker Compose runs MySQL and the tool together. MySQL has no published port and
 ```bash
 cp .env.example .env
 chmod 600 .env
-openssl rand -hex 24
+openssl rand -hex 24     # run twice: one value for each password below
 ```
-
-Run twice: one value for each password below.
 
 Edit `.env` and set:
 
@@ -284,17 +273,13 @@ docker compose up -d db
 docker compose ps
 ```
 
-On the first start, MySQL creates the database and application user. Wait until `db` shows as `healthy`.
-
-After the database is healthy, run the migration service:
+On the first start MySQL creates the database and the application user. Wait until `db` shows as `healthy`, then create the tables and grants:
 
 ```bash
 docker compose run --rm migrate
 ```
 
-This creates the schema, applies any pending migrations and applies the application user's grants.
-
-Run the same command after pulling a new release that includes additional migrations.
+Run the same command after pulling a release that adds migrations.
 
 ### 3. Create the first user
 
@@ -422,13 +407,13 @@ All settings come from environment variables (a `.env` file is loaded automatica
 | `DB_POOL_SIZE` | `5` | Connection pool size (1 to 32) |
 | `DB_SSL_DISABLED` | `false` | Set `true` only for local development |
 | `DB_SSL_CA` | empty | Path to a CA certificate; enables certificate verification |
-| `ADMIN_DB_USER` | none (required for `admin`) | Administrative user for migrations; must differ from `DB_USER` |
-| `ADMIN_DB_PASSWORD` | none (required for `admin`) | Password for the administrative user |
 | `MONEYTRACK_USER` | none (required except `admin`) | User name to sign in as |
 | `MONEYTRACK_PASSWORD` | prompt | Password for that user (prompted for when unset in a terminal) |
 | `PRICE_ALLOWED_DOMAINS` | none (required for prices) | Comma-separated domains the fetcher may contact |
 | `PRICE_TIMEOUT_SECONDS` | `10` | Request timeout (1 to 60) |
 | `PRICE_MAX_BYTES` | `2000000` | Maximum response size |
+| `ADMIN_DB_USER` | none (required for `admin`) | Administrative user for migrations; must differ from `DB_USER` |
+| `ADMIN_DB_PASSWORD` | none (required for `admin`) | Password for the administrative user |
 | `SMTP_HOST` | empty (alerts off) | Mail server for price alerts |
 | `SMTP_PORT` | 587 (465 for `ssl`) | Mail server port |
 | `SMTP_SECURITY` | `starttls` | `starttls` or `ssl`; plain text is not supported |
@@ -440,10 +425,10 @@ All settings come from environment variables (a `.env` file is loaded automatica
 
 ## Project structure
 
-```text
+```
 moneytrack/
   .github/workflows/ci.yml       CI: lint, Bandit, pip-audit, tests, Docker build
-  docker/initdb/                 First-start MySQL database and user creation for Docker
+  docker/initdb/                 First-start MySQL user creation for Docker
   sql/migrations/                Numbered schema migrations
   sql/002_app_grants.sql         Least-privilege grants (applied after migrations)
   src/moneytrack/
@@ -453,8 +438,8 @@ moneytrack/
     money.py                     Exact pence parsing and formatting
     mailer.py                    TLS-only alert email sender
     validation.py                Allow-list input validation
-    audit.py                     Audit-log writer
-    auth.py, security.py          Sign-in, roles and user management
+    audit.py                     Hash-chained audit log writer and verifier
+    auth.py, security.py         Sign-in, roles and user management
     finance/                     CSV import, repository, service
     prices/                      Hardened fetcher, repository, service
     cli.py                       The `moneytrack` command
@@ -463,6 +448,9 @@ moneytrack/
   Dockerfile
   docker-compose.yml
   pyproject.toml
+  requirements.lock              Hash-locked runtime dependencies
+  requirements-dev.lock          Hash-locked runtime and development dependencies
+  scripts/                       Smoke test, lock update and image pinning tools
 ```
 
 The code follows three layers: the CLI calls a service layer (validation and business rules), which calls a repository layer (parameterised SQL only).
@@ -473,12 +461,48 @@ The code follows three layers: the CLI calls a service layer (validation and bus
 - All SQL is parameterised; inputs are validated against strict allow-lists.
 - Credentials come from the environment only and never appear in `repr` output, logs or audit rows.
 - The database user has no DDL rights and cannot modify or delete audit rows. The audit log is also hash-chained, so changes made with administrator access are detected by `moneytrack audit verify`.
-- Price fetching is restricted to allow-listed HTTPS domains and refuses non-public addresses. The host is resolved once and the connection is pinned to that checked IP address (TLS is still verified against the real hostname), which defeats DNS rebinding.
+- Price fetching is restricted to allow-listed HTTPS domains and refuses non-public addresses. The host is resolved once and the connection is pinned to that checked IP address (TLS is still verified against the real hostname), which defeats DNS rebinding. Proxy environment variables are ignored for price fetches.
 - Database and network errors are logged, never shown to the user.
 
 Known limitations are listed in the build guide, including self-signed TLS in the Docker MySQL image. Sign-in attempts for unknown user names are audited but cannot be rate limited per user; per-address limiting belongs in front of any network API.
 
 **Reporting a vulnerability:** do not open a public issue. Contact the maintainers privately and include steps to reproduce.
+
+## Maintenance: reproducible builds
+
+### Dependencies
+
+`requirements.lock` (runtime) and `requirements-dev.lock` (runtime plus development tools) pin every dependency, including indirect ones, to an exact version with SHA-256 hashes. The Docker build installs `requirements.lock` with `--require-hashes`, so a tampered or substituted package fails the build. CI installs `requirements-dev.lock` the same way.
+
+```bash
+# Install exactly what CI installs
+pip install --require-hashes -r requirements-dev.lock
+pip install --no-deps --no-build-isolation -e .
+
+# After changing dependencies in pyproject.toml, or to move to newer versions
+./scripts/update_locks.sh             # keep current pins, apply your pyproject change
+./scripts/update_locks.sh --upgrade   # newest versions allowed by pyproject.toml
+pytest -q && pip-audit                # then review the diff and commit both lock files
+```
+
+Run the script with the same Python version as the image (3.12). CI fails if the lock files do not match `pyproject.toml`. Dependabot opens weekly pull requests for Python packages, base images and GitHub Actions; for a Python package update, run `./scripts/update_locks.sh --upgrade` on that branch and commit the result.
+
+The build backend (`setuptools`) is fetched at build time and is not hash-locked.
+
+### Base images
+
+Pin the base images (`python`, `mysql`) by digest once, from a machine with Docker and network access, and commit the result:
+
+```bash
+python scripts/pin_image_digests.py          # writes @sha256:... into Dockerfile and docker-compose.yml
+python scripts/pin_image_digests.py --check  # exits 1 if any third-party image is unpinned
+```
+
+Then set the repository variable `REQUIRE_IMAGE_DIGESTS` to `true` so CI enforces it. Run the script again to move to the current digest behind each tag (Dependabot also proposes digest updates).
+
+### GitHub Actions
+
+Actions in `.github/workflows/ci.yml` are pinned to full commit SHAs with the release name in a comment. To check one: `git ls-remote --tags https://github.com/actions/checkout.git`.
 
 ## Contributing
 
@@ -498,7 +522,7 @@ git checkout -b 12-short-description      # issue number first
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install --require-hashes -r requirements-dev.lock && pip install --no-deps --no-build-isolation -e .
 ruff check --fix . && ruff format .
 ruff check . && ruff format --check . && bandit -r src -q && pip-audit && pytest -q
 ```
@@ -549,8 +573,8 @@ Reference the issue (`Closes #12`) and tick the checklist below.
 | `Price element not found on the page` | The page is JavaScript-rendered or the selector is wrong. Check the selector, or use the retailer's API where terms allow. |
 | Trigger creation fails with error 1419 | Binary logging is on. Ask your DBA to enable `log_bin_trust_function_creators`. |
 | Docker: `db` never becomes healthy | Check `docker compose logs db`. If the volume was created earlier with other passwords, run `docker compose down --volumes` and start again. |
-| Docker: application user missing, or `command denied` errors | First-start setup did not finish (check `docker compose logs db`). Run `docker compose exec db bash /docker-entrypoint-initdb.d/02_create_app_user.sh`. |
+| Docker: application user missing | Make sure `docker/initdb/02_create_app_user.sh` is executable and the volume was empty on first start. |
 
 ## Licence
 
-Under the MIT Licence.
+Using the MIT Licence.

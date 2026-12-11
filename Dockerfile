@@ -1,12 +1,15 @@
 # syntax=docker/dockerfile:1
+# Pin the base image by digest with: python scripts/pin_image_digests.py
 
-# Stage 1: build wheels for the project and its dependencies
+# Stage 1: build wheels. Dependencies come from the hash-locked file, so a tampered or
+# substituted package fails the build.
 FROM python:3.12-slim AS build
 WORKDIR /build
+COPY requirements.lock ./
+RUN pip wheel --no-cache-dir --require-hashes --wheel-dir /wheels -r requirements.lock
 COPY pyproject.toml ./
 COPY src ./src
-RUN python -m pip install --no-cache-dir --upgrade pip \
- && pip wheel --no-cache-dir --wheel-dir /wheels .
+RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
 
 # Stage 2: minimal runtime image
 FROM python:3.12-slim
