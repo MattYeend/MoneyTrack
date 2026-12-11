@@ -95,12 +95,14 @@ def database(admin_settings: dict[str, Any]) -> dict[str, str]:
     cursor.close()
     conn.close()
 
-    migrations.migrate(
-        admin_config(admin_settings, DATABASE),
-        SQL_DIR / "migrations",
-        grants_file=SQL_DIR / "002_app_grants.sql",
-        app_host="%",
-    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("MONEYTRACK_DB_PASSWORD", app_password)
+        migrations.migrate(
+            admin_config(admin_settings, DATABASE),
+            SQL_DIR / "migrations",
+            grants_file=SQL_DIR / "002_app_grants.sql",
+            app_host="%",
+        )
 
     return {"app_password": app_password}
 
