@@ -87,7 +87,7 @@ def test_a_malformed_digest_from_the_resolver_is_refused(bad):
     ("relative_path", "image"),
     [
         ("Dockerfile", "python:3.13-slim"),
-        ("docker/mysql/Dockerfile", "mysql:8.4"),
+        ("docker/mysql/Dockerfile", "mysql:26.10"),
     ],
 )
 def test_repository_dockerfiles_are_covered_by_the_script(relative_path, image):
