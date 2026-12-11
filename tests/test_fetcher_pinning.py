@@ -7,6 +7,7 @@ import shutil
 import socket
 import ssl
 import subprocess  # noqa: S404
+import sys
 import threading
 
 import pytest
@@ -155,6 +156,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class _TLSServer(http.server.HTTPServer):
+    """Stay quiet about the disconnect that the rejected certificate test causes."""
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            return
+        super().handle_error(request, client_address)
+
+
 @pytest.fixture
 def tls_server(tmp_path):
     key, cert = tmp_path / "key.pem", tmp_path / "cert.pem"
@@ -183,7 +193,7 @@ def tls_server(tmp_path):
     )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
-    server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+    server = _TLSServer(("127.0.0.1", 0), _Handler)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

@@ -264,7 +264,18 @@ Edit `.env` and set:
 - `MONEYTRACK_DB_PASSWORD`: the application user password (letters and digits only, which `openssl rand -hex` gives you)
 - `PRICE_ALLOWED_DOMAINS`: the retailer domains you want to allow
 
-### 2. Start the database
+### 2. Create certificates and start the database
+
+MySQL is configured to accept **only** TLS connections, and the tool verifies the server certificate and its host name against a private CA that you generate once:
+
+```bash
+./scripts/generate_certs.sh        # creates certs/ (git-ignored): ca.pem, server-cert.pem, server-key.pem, ca-key.pem
+mv certs/ca-key.pem ~/offline-backup/   # only needed to issue new server certificates
+```
+
+The server certificate names `db` (the Compose service) and `localhost`, and is valid for one year: run the script again (after removing `certs/`) and restart the database to renew it. The key is copied into the MySQL container with owner `mysql` and mode 0600 on every start. Never commit or share anything in `certs/` except `ca.pem` (which is public).
+
+### 3. Start the database
 
 ```bash
 mkdir -p data
@@ -281,7 +292,7 @@ docker compose run --rm migrate
 
 Run the same command after pulling a release that adds migrations.
 
-### 3. Create the first user
+### 4. Create the first user
 
 ```bash
 export BOOTSTRAP_PASSWORD='<at least 12 characters>'
@@ -292,7 +303,7 @@ unset BOOTSTRAP_PASSWORD
 
 Then set `MONEYTRACK_USER=alice` and `MONEYTRACK_PASSWORD=...` in `.env` (mode 0600) so the `app` service can sign in.
 
-### 4. Build and run commands
+### 5. Build and run commands
 
 ```bash
 docker compose build app
@@ -306,7 +317,7 @@ docker compose run --rm app summary
 
 Anything after `app` is passed straight to the `moneytrack` command.
 
-### 5. Import a statement
+### 6. Import a statement
 
 Put the CSV in the `data/` folder (it is mounted read-only at `/data`):
 
@@ -315,13 +326,13 @@ cp ~/Downloads/statement.csv data/
 docker compose run --rm app finance import "Current account" /data/statement.csv
 ```
 
-### 6. Schedule price checks
+### 7. Schedule price checks
 
 ```bash
 0 */6 * * * cd /path/to/moneytrack && docker compose run --rm app prices check >> ~/moneytrack-prices.log 2>&1
 ```
 
-### 7. Stop, back up and reset
+### 8. Stop, back up and reset
 
 ```bash
 docker compose stop                       # stop, keep data
@@ -406,7 +417,7 @@ All settings come from environment variables (a `.env` file is loaded automatica
 | `DB_NAME` | none (required) | Database name |
 | `DB_POOL_SIZE` | `5` | Connection pool size (1 to 32) |
 | `DB_SSL_DISABLED` | `false` | Set `true` only for local development |
-| `DB_SSL_CA` | empty | Path to a CA certificate; enables certificate verification |
+| `DB_SSL_CA` | empty | Path to the CA certificate. When set, the certificate chain **and** the server host name (`DB_HOST` must appear in the certificate) are verified |
 | `MONEYTRACK_USER` | none (required except `admin`) | User name to sign in as |
 | `MONEYTRACK_PASSWORD` | prompt | Password for that user (prompted for when unset in a terminal) |
 | `PRICE_ALLOWED_DOMAINS` | none (required for prices) | Comma-separated domains the fetcher may contact |
@@ -429,6 +440,7 @@ All settings come from environment variables (a `.env` file is loaded automatica
 moneytrack/
   .github/workflows/ci.yml       CI: lint, Bandit, pip-audit, tests, Docker build
   docker/initdb/                 First-start MySQL user creation for Docker
+  docker/mysql-entrypoint.sh     Installs the TLS key with the right owner and mode
   sql/migrations/                Numbered schema migrations
   sql/002_app_grants.sql         Least-privilege grants (applied after migrations)
   src/moneytrack/
@@ -464,7 +476,7 @@ The code follows three layers: the CLI calls a service layer (validation and bus
 - Price fetching is restricted to allow-listed HTTPS domains and refuses non-public addresses. The host is resolved once and the connection is pinned to that checked IP address (TLS is still verified against the real hostname), which defeats DNS rebinding. Proxy environment variables are ignored for price fetches.
 - Database and network errors are logged, never shown to the user.
 
-Known limitations are listed in the build guide, including self-signed TLS in the Docker MySQL image. Sign-in attempts for unknown user names are audited but cannot be rate limited per user; per-address limiting belongs in front of any network API.
+Sign-in attempts for unknown user names are audited but cannot be rate limited per user; per-address limiting belongs in front of any network API.
 
 **Reporting a vulnerability:** do not open a public issue. Contact the maintainers privately and include steps to reproduce.
 
@@ -577,4 +589,4 @@ Reference the issue (`Closes #12`) and tick the checklist below.
 
 ## Licence
 
-Using the MIT Licence.
+Under the MIT Licence.

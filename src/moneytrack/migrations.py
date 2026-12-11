@@ -87,6 +87,7 @@ def connect_admin(cfg: AdminConfig) -> Any:
     if not cfg.ssl_disabled and cfg.ssl_ca:
         options["ssl_ca"] = cfg.ssl_ca
         options["ssl_verify_cert"] = True
+        options["ssl_verify_identity"] = True  # the certificate must name this host
     return mysql.connector.connect(**options)
 
 

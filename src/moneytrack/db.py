@@ -39,6 +39,7 @@ def _get_pool() -> pooling.MySQLConnectionPool:
     if not cfg.ssl_disabled and cfg.ssl_ca:
         options["ssl_ca"] = cfg.ssl_ca
         options["ssl_verify_cert"] = True
+        options["ssl_verify_identity"] = True  # the certificate must name this host
     return pooling.MySQLConnectionPool(
         pool_name="moneytrack_pool", pool_size=cfg.pool_size, **options
     )

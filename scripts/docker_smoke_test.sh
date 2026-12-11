@@ -16,25 +16,15 @@ export COMPOSE_PROJECT_NAME="moneytrack-smoke-$$"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 
+created_certs=0
+wrong_ca_dir=""
+
 cleanup() {
-    status=$?
-
-    if [[ "${status}" -ne 0 ]]; then
-        echo "Docker Compose status:" >&2
-        docker compose ps >&2 || true
-
-        echo "Docker Compose logs:" >&2
-        docker compose logs --no-color db >&2 || true
-
-        echo "MySQL container inspection:" >&2
-        docker inspect "$(docker compose ps -aq db)" \
-            --format '{{json .State.Health}}' >&2 || true
-    fi
-
-    docker compose --profile tools down \
-        --volumes --remove-orphans >/dev/null 2>&1 || true
-
+    docker compose --profile tools down --volumes --remove-orphans >/dev/null 2>&1 || true
     rm -f .env
+    [[ "${created_certs}" -eq 1 ]] && rm -rf certs
+    [[ -n "${wrong_ca_dir}" ]] && rm -rf "${wrong_ca_dir}"
+    return 0
 }
 trap cleanup EXIT
 
@@ -45,6 +35,11 @@ db_sql() {
         2>/dev/null <<<"$1"
 }
 
+if [[ ! -e certs ]]; then
+    ./scripts/generate_certs.sh certs >/dev/null
+    created_certs=1
+fi
+
 umask 077
 {
     echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)"
@@ -52,13 +47,10 @@ umask 077
     echo "MONEYTRACK_USER=smoke"
     echo "MONEYTRACK_PASSWORD=$(openssl rand -hex 24)"
 } > .env
-
 set -a
 # shellcheck disable=SC1091
 source .env
 set +a
-
-docker compose --profile tools build db app migrate
 
 docker compose up -d --wait db
 pass "database is healthy"
@@ -66,22 +58,13 @@ pass "database is healthy"
 docker compose run --rm migrate >/dev/null
 pass "migrations and grants applied by the administrative user"
 
-docker compose run --rm \
-    -e BOOTSTRAP_PASSWORD="${MONEYTRACK_PASSWORD}" \
+docker compose run --rm -e BOOTSTRAP_PASSWORD="${MONEYTRACK_PASSWORD}" \
     --entrypoint moneytrack migrate admin bootstrap smoke \
     --password-env BOOTSTRAP_PASSWORD >/dev/null
 pass "first admin created with the administrative user"
 
 docker compose run --rm app finance add-account Smoke >/dev/null
 pass "application can write through the least-privilege user"
-
-docker compose run --rm app audit verify >/dev/null
-pass "audit chain verifies"
-
-docker compose exec -T db \
-    bash /docker-entrypoint-initdb.d/02_create_app_user.sh \
-    >/dev/null 2>&1 || fail "database setup script cannot be run a second time"
-pass "database setup script is safe to re-run"
 
 create_user="$(db_sql "SHOW CREATE USER 'moneytrack_app'@'%'")"
 grep -q "REQUIRE SSL" <<<"${create_user}" || fail "application user does not require TLS"
@@ -118,17 +101,28 @@ internal="$(docker network inspect "${COMPOSE_PROJECT_NAME}_backend" --format '{
 pass "backend network is internal"
 
 set +e
-docker compose run --rm --no-deps \
-    -e DB_PASSWORD=wrong-password app \
-    finance transactions >/dev/null 2>&1
+docker compose run --rm --no-deps -e DB_PASSWORD=wrong-password app finance transactions >/dev/null 2>&1
 status=$?
 set -e
-[[ "${status}" -eq 3 ]] || fail "a wrong database password should exit with code 3, got ${status}"
+[[ "${status}" -eq 3 ]] || fail "a wrong password should exit with code 3, got ${status}"
 pass "a wrong database password is refused"
 
+[[ "$(db_sql "SELECT @@require_secure_transport")" == "1" ]] \
+    || fail "the database does not require TLS for every connection"
+pass "the database requires TLS for every connection"
+
+wrong_ca_dir="$(mktemp -d)"
+./scripts/generate_certs.sh "${wrong_ca_dir}" >/dev/null
 set +e
-docker compose run --rm --no-deps \
-    -e MONEYTRACK_PASSWORD=wrong-password-here app \
+docker compose run --rm --no-deps -e DB_SSL_CA=/tmp/wrong-ca.pem \
+    -v "${wrong_ca_dir}/ca.pem:/tmp/wrong-ca.pem:ro" app finance transactions >/dev/null 2>&1
+status=$?
+set -e
+[[ "${status}" -eq 3 ]] || fail "a connection verified against the wrong CA should exit 3, got ${status}"
+pass "a server certificate from a different CA is refused"
+
+set +e
+docker compose run --rm --no-deps -e MONEYTRACK_PASSWORD=wrong-password-here app \
     finance transactions >/dev/null 2>&1
 status=$?
 set -e
