@@ -3,7 +3,7 @@
 
 # Stage 1: build wheels. Dependencies come from the hash-locked file, so a tampered or
 # substituted package fails the build.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
 WORKDIR /build
 COPY requirements.lock ./
 RUN pip wheel --no-cache-dir --require-hashes --wheel-dir /wheels -r requirements.lock
@@ -12,7 +12,7 @@ COPY src ./src
 RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
 
 # Stage 2: minimal runtime image
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 LABEL org.opencontainers.image.title="moneytrack" \
       org.opencontainers.image.description="Personal finance and price tracker"
 ENV PYTHONDONTWRITEBYTECODE=1 \
