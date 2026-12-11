@@ -29,9 +29,7 @@ from moneytrack.errors import BackupError
 # an oversized value reaching the command line of the age subprocess.
 _CLASSIC_RECIPIENT = r"age1[0-9a-z]{58}"
 _POST_QUANTUM_RECIPIENT = r"age1pq1[0-9a-z]{1800,2200}"
-RECIPIENT_PATTERN = re.compile(
-    rf"(?:{_CLASSIC_RECIPIENT}|{_POST_QUANTUM_RECIPIENT})"
-)
+RECIPIENT_PATTERN = re.compile(rf"(?:{_CLASSIC_RECIPIENT}|{_POST_QUANTUM_RECIPIENT})")
 BACKUP_NAME = re.compile(r"moneytrack-\d{8}T\d{6}Z\.sql\.age")
 IDENTIFIER = re.compile(r"[A-Za-z0-9_]{1,64}")
 DEFAULT_KEEP = 7
