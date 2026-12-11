@@ -10,9 +10,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 extra_args=("$@")
 
-pip-compile --quiet --no-header --strip-extras --allow-unsafe --generate-hashes "${extra_args[@]}" \
+pip-compile --quiet --no-header --strip-extras --allow-unsafe --generate-hashes ${extra_args[@]+"${extra_args[@]}"} \
     --output-file requirements.lock pyproject.toml
-pip-compile --quiet --no-header --strip-extras --allow-unsafe --generate-hashes "${extra_args[@]}" \
+pip-compile --quiet --no-header --strip-extras --allow-unsafe --generate-hashes ${extra_args[@]+"${extra_args[@]}"} \
     --extra dev --output-file requirements-dev.lock pyproject.toml
 
 echo "Updated requirements.lock and requirements-dev.lock"
