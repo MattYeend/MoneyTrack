@@ -16,8 +16,6 @@ services:
       - --ssl-key=/etc/mysql/tls/server-key.pem
       - --tls-version=TLSv1.2,TLSv1.3
       - --require-secure-transport=ON
-    ports:
-      - "127.0.0.1:3306:3306"
     volumes:
       - db_data:/var/lib/mysql
       - ./certs:/run/certs:ro
