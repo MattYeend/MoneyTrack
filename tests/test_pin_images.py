@@ -86,7 +86,7 @@ def test_a_malformed_digest_from_the_resolver_is_refused(bad):
 @pytest.mark.parametrize(
     ("relative_path", "image"),
     [
-        ("Dockerfile", "python:3.12-slim"),
+        ("Dockerfile", "python:3.13-slim"),
         ("docker/mysql/Dockerfile", "mysql:8.4"),
     ],
 )
