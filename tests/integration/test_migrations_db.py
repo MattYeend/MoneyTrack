@@ -86,7 +86,8 @@ def test_application_user_cannot_read_migration_history(app_cursor):
     assert excinfo.value.errno == 1142
 
 
-def test_grants_without_existing_user_give_a_clear_error(scratch):
+def test_grants_without_existing_user_give_a_clear_error(scratch, monkeypatch):
+    monkeypatch.setenv("MONEYTRACK_DB_PASSWORD", "integration-test-only-password")
     cfg, directory, _ = scratch
     _write(directory, "001_a.sql", "CREATE TABLE a (id INT PRIMARY KEY);\n")
     (directory / "extra").mkdir()
