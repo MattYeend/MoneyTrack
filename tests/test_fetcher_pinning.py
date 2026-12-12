@@ -20,7 +20,6 @@ HOST = "shop.example.com"
 HTML = b'<span class="price">GBP 12.34</span>'
 
 
-import ssl
 import sys
 
 
@@ -32,6 +31,7 @@ class _QuietHTTPServer(http.server.HTTPServer):
         if isinstance(exc, (ssl.SSLError, ConnectionError)):
             return
         super().handle_error(request, client_address)
+
 
 def _cfg() -> FetchConfig:
     return FetchConfig(frozenset({HOST}), 5, 100_000, "test")

@@ -24,7 +24,6 @@ from pathlib import Path
 from moneytrack.config import DATABASE_NAME_PATTERN, AdminConfig
 from moneytrack.errors import BackupError
 
-
 # SQL templates. The only substituted values are MySQL identifiers that have
 # already passed through _identifier(), which is the real injection control.
 _TABLES_SQL = (
@@ -34,8 +33,7 @@ _TABLES_SQL = (
 )
 _COUNT_SQL = "SELECT COUNT(*) FROM `{schema}`.`{name}`"
 _TRIGGERS_SQL = (
-    "SELECT COUNT(*) FROM information_schema.triggers "
-    "WHERE trigger_schema = '{schema}'"
+    "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = '{schema}'"
 )
 
 # Classic X25519 recipient (62 characters) or post-quantum hybrid recipient
