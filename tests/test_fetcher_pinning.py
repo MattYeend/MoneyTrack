@@ -6,8 +6,8 @@ import http.server
 import shutil
 import socket
 import ssl
-import sys
 import subprocess  # noqa: S404
+import sys
 import threading
 
 import pytest
