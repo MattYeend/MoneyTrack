@@ -37,12 +37,33 @@ Built with Python 3.11+ and MySQL 8, following secure coding practice aligned to
 | `finance budgets` | List monthly budgets |
 | `finance export transactions` | Export transactions to a private CSV file (optional `--month`, paging) |
 | `finance export report` | Export the monthly category report to CSV |
+| `finance list-rules` | List rules in the order they are applied |
+| `finance delete-rule` | Delete a rule by its pattern |
+| `finance test-rule` | Dry run: show what a pattern matches, changing nothing |
 | `finance import` | Import a bank statement CSV (safe to re-run, duplicates are skipped) |
 | `finance apply-rules` | Categorise existing uncategorised transactions |
 | `finance transactions` | List recent transactions as JSON |
 | `finance report` | Income, spend and net for a month, with spend by category, budget, amount left and an `OVER BUDGET` flag |
 
 Money is stored as integer pence and parsed with `Decimal`, never `float`.
+
+### Categorisation rules
+
+A rule says: a transaction whose description **contains** this text belongs to this category (case-insensitive).
+
+```bash
+moneytrack finance test-rule tesco            # what would it match? changes nothing
+moneytrack finance add-rule Groceries tesco
+moneytrack finance list-rules                 # shows the order rules are applied in
+moneytrack finance apply-rules                # categorise transactions that have no category yet
+moneytrack finance delete-rule tesco
+```
+
+- **Precedence:** the longest pattern wins, and if two patterns have the same length the older rule wins. So `tesco express` is tried before `tesco`. `list-rules` shows this order.
+- A rule only ever fills in transactions **without** a category; it never overwrites one. Deleting a rule does **not** undo categories it already set.
+- `test-rule` reports how many transactions contain the text, how many of those have no category yet (the ones `apply-rules` would change) and up to `--limit` examples (1 to 200). It never writes anything.
+- Patterns are letters, digits, spaces and `& ' . _ -`. An underscore means a literal underscore. `%` is not allowed.
+- The statement importer and `apply-rules` both ignore case. The database comparison used by `apply-rules` and `test-rule` also ignores accents (so `cafe` matches `café`); the importer does not.
 
 ### Safe CSV export
 

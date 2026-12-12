@@ -93,6 +93,22 @@ def _add_rule(args: argparse.Namespace, who: Principal) -> int:
     return 0
 
 
+def _list_rules(args: argparse.Namespace, who: Principal) -> int:
+    _print_json(finance.list_rules(who))
+    return 0
+
+
+def _delete_rule(args: argparse.Namespace, who: Principal) -> int:
+    finance.delete_rule(who, args.pattern)
+    _print_json({"deleted": args.pattern})
+    return 0
+
+
+def _test_rule(args: argparse.Namespace, who: Principal) -> int:
+    _print_json(finance.test_rule(who, args.pattern, args.limit))
+    return 0
+
+
 def _import(args: argparse.Namespace, who: Principal) -> int:
     _print_json(
         finance.import_statement(who, args.account, Path(args.file), args.date_format)
@@ -352,6 +368,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = fsub.add_parser("budgets", help="List monthly budgets")
     p.set_defaults(handler=_budgets)
+
+    p = fsub.add_parser("list-rules", help="List rules in the order they are applied")
+    p.set_defaults(handler=_list_rules)
+
+    p = fsub.add_parser("delete-rule", help="Delete a rule by its pattern")
+    p.add_argument("pattern")
+    p.set_defaults(handler=_delete_rule)
+
+    p = fsub.add_parser(
+        "test-rule", help="Show what a pattern would match, changing nothing"
+    )
+    p.add_argument("pattern")
+    p.add_argument(
+        "--limit", type=int, default=20, help="Example rows to show (1 to 200)"
+    )
+    p.set_defaults(handler=_test_rule)
 
     exp = fsub.add_parser("export", help="Export to a private CSV file")
     esub = exp.add_subparsers(dest="export_kind", required=True)

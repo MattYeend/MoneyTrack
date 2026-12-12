@@ -9,7 +9,7 @@ from mysql.connector import Error as MySQLError
 
 from moneytrack import audit
 from moneytrack.db import get_cursor, is_duplicate_entry
-from moneytrack.errors import DuplicateError, NotFoundError
+from moneytrack.errors import DuplicateError, NotFoundError, ValidationError
 from moneytrack.finance import export as csv_export
 from moneytrack.finance import repository
 from moneytrack.finance.csv_import import dedupe_hash, read_statement
@@ -89,6 +89,54 @@ def add_rule(principal: Principal, category_name: str, pattern: str) -> None:
         if is_duplicate_entry(exc):
             raise DuplicateError(f"A rule for '{pattern}' already exists") from exc
         raise
+
+
+def list_rules(principal: Principal) -> list[dict[str, Any]]:
+    """Rules in the order they are applied, with their position."""
+    require(principal, Role.VIEWER)
+    with get_cursor() as cursor:
+        rows = repository.list_rules_detailed(cursor)
+    return [
+        {"order": index, "pattern": row["pattern"], "category": row["category"]}
+        for index, row in enumerate(rows, start=1)
+    ]
+
+
+def delete_rule(principal: Principal, pattern: str) -> None:
+    """Remove a rule. Transactions it already categorised keep their category."""
+    require(principal, Role.EDITOR)
+    pattern = validate_rule_pattern(pattern)
+    with get_cursor() as cursor:
+        rule = repository.find_rule(cursor, pattern)
+        if rule is None:
+            raise NotFoundError(f"No rule for '{pattern}'")
+        repository.delete_rule(cursor, int(rule["id"]))
+        audit.record(
+            cursor,
+            principal.username,
+            "RULE_DELETE",
+            {"category": rule["category"], "pattern": pattern},
+        )
+
+
+MAX_SAMPLE_ROWS = 200
+
+
+def test_rule(principal: Principal, pattern: str, limit: int = 20) -> dict[str, Any]:
+    """Dry run: show which transactions contain ``pattern``. Changes nothing."""
+    require(principal, Role.VIEWER)
+    pattern = validate_rule_pattern(pattern)
+    if not 1 <= limit <= MAX_SAMPLE_ROWS:
+        raise ValidationError(f"Limit must be 1 to {MAX_SAMPLE_ROWS}")
+    with get_cursor() as cursor:
+        summary = repository.match_summary(cursor, pattern)
+        samples = repository.match_samples(cursor, pattern, limit)
+    return {
+        "pattern": pattern,
+        "matching_transactions": int(summary["total"]),
+        "would_be_categorised": int(summary["uncategorised"]),
+        "samples": samples,
+    }
 
 
 def import_statement(

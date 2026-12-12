@@ -17,6 +17,12 @@ _INSERT_TRANSACTION = (
 )
 
 
+def like_contains(pattern: str) -> str:
+    """Turn ``pattern`` into a LIKE "contains" expression with wildcards escaped."""
+    escaped = pattern.replace("|", "||").replace("%", "|%").replace("_", "|_")
+    return f"%{escaped}%"
+
+
 def insert_account(cursor: MySQLCursorAbstract, name: str, currency: str) -> int:
     cursor.execute(
         "INSERT INTO accounts (name, currency) VALUES (%s, %s)", (name, currency)
@@ -53,6 +59,72 @@ def list_rules(cursor: MySQLCursorAbstract) -> list[Row]:
     cursor.execute(
         "SELECT category_id, pattern FROM category_rules "
         "ORDER BY CHAR_LENGTH(pattern) DESC, id"
+    )
+    return cursor.fetchall()
+
+
+def count_transactions(cursor: MySQLCursorAbstract, account_id: int) -> int:
+    cursor.execute(
+        "SELECT COUNT(*) AS total FROM transactions WHERE account_id = %s",
+        (account_id,),
+    )
+    row = cursor.fetchone()
+    return int(row["total"])
+
+
+def insert_transactions(
+    cursor: MySQLCursorAbstract, rows: list[tuple[Any, ...]], chunk_size: int = 1000
+) -> None:
+    for start in range(0, len(rows), chunk_size):
+        cursor.executemany(_INSERT_TRANSACTION, rows[start : start + chunk_size])
+
+
+def apply_rule(cursor: MySQLCursorAbstract, category_id: int, pattern: str) -> int:
+    """Categorise matching uncategorised rows. LIKE wildcards are escaped."""
+    cursor.execute(
+        "UPDATE transactions SET category_id = %s "
+        "WHERE category_id IS NULL AND description LIKE %s ESCAPE '|'",
+        (category_id, like_contains(pattern)),
+    )
+    return int(cursor.rowcount)
+
+
+def list_transactions(
+    cursor: MySQLCursorAbstract, limit: int, offset: int
+) -> list[Row]:
+    cursor.execute(
+        "SELECT t.id, a.name AS account, c.name AS category, t.booked_on, "
+        "t.description, t.amount_pence "
+        "FROM transactions t "
+        "JOIN accounts a ON a.id = t.account_id "
+        "LEFT JOIN categories c ON c.id = t.category_id "
+        "ORDER BY t.booked_on DESC, t.id DESC LIMIT %s OFFSET %s",
+        (limit, offset),
+    )
+    return cursor.fetchall()
+
+
+def month_totals(cursor: MySQLCursorAbstract, start: date, end: date) -> Row:
+    cursor.execute(
+        "SELECT "
+        "COALESCE(SUM(CASE WHEN amount_pence > 0 THEN amount_pence END), 0) "
+        "AS income_pence, "
+        "COALESCE(SUM(CASE WHEN amount_pence < 0 THEN -amount_pence END), 0) "
+        "AS spent_pence "
+        "FROM transactions WHERE booked_on >= %s AND booked_on < %s",
+        (start, end),
+    )
+    return cursor.fetchone()
+
+
+def spend_by_category(cursor: MySQLCursorAbstract, start: date, end: date) -> list[Row]:
+    cursor.execute(
+        "SELECT COALESCE(c.name, 'Uncategorised') AS category, "
+        "SUM(-t.amount_pence) AS spent_pence, COUNT(*) AS transactions "
+        "FROM transactions t LEFT JOIN categories c ON c.id = t.category_id "
+        "WHERE t.booked_on >= %s AND t.booked_on < %s AND t.amount_pence < 0 "
+        "GROUP BY category ORDER BY spent_pence DESC",
+        (start, end),
     )
     return cursor.fetchall()
 
@@ -96,68 +168,46 @@ def export_transactions(
     return cursor.fetchall()
 
 
-def count_transactions(cursor: MySQLCursorAbstract, account_id: int) -> int:
+def list_rules_detailed(cursor: MySQLCursorAbstract) -> list[Row]:
+    """Rules in the order they are applied: longest pattern first, then oldest."""
     cursor.execute(
-        "SELECT COUNT(*) AS total FROM transactions WHERE account_id = %s",
-        (account_id,),
-    )
-    row = cursor.fetchone()
-    return int(row["total"])
-
-
-def insert_transactions(
-    cursor: MySQLCursorAbstract, rows: list[tuple[Any, ...]], chunk_size: int = 1000
-) -> None:
-    for start in range(0, len(rows), chunk_size):
-        cursor.executemany(_INSERT_TRANSACTION, rows[start : start + chunk_size])
-
-
-def apply_rule(cursor: MySQLCursorAbstract, category_id: int, pattern: str) -> int:
-    """Categorise matching uncategorised rows. LIKE wildcards are escaped."""
-    escaped = pattern.replace("|", "||").replace("%", "|%").replace("_", "|_")
-    cursor.execute(
-        "UPDATE transactions SET category_id = %s "
-        "WHERE category_id IS NULL AND description LIKE %s ESCAPE '|'",
-        (category_id, f"%{escaped}%"),
-    )
-    return int(cursor.rowcount)
-
-
-def list_transactions(
-    cursor: MySQLCursorAbstract, limit: int, offset: int
-) -> list[Row]:
-    cursor.execute(
-        "SELECT t.id, a.name AS account, c.name AS category, t.booked_on, "
-        "t.description, t.amount_pence "
-        "FROM transactions t "
-        "JOIN accounts a ON a.id = t.account_id "
-        "LEFT JOIN categories c ON c.id = t.category_id "
-        "ORDER BY t.booked_on DESC, t.id DESC LIMIT %s OFFSET %s",
-        (limit, offset),
+        "SELECT r.pattern, c.name AS category FROM category_rules r "
+        "JOIN categories c ON c.id = r.category_id "
+        "ORDER BY CHAR_LENGTH(r.pattern) DESC, r.id"
     )
     return cursor.fetchall()
 
 
-def month_totals(cursor: MySQLCursorAbstract, start: date, end: date) -> Row:
+def find_rule(cursor: MySQLCursorAbstract, pattern: str) -> Row | None:
     cursor.execute(
-        "SELECT "
-        "COALESCE(SUM(CASE WHEN amount_pence > 0 THEN amount_pence END), 0) "
-        "AS income_pence, "
-        "COALESCE(SUM(CASE WHEN amount_pence < 0 THEN -amount_pence END), 0) "
-        "AS spent_pence "
-        "FROM transactions WHERE booked_on >= %s AND booked_on < %s",
-        (start, end),
+        "SELECT r.id, c.name AS category FROM category_rules r "
+        "JOIN categories c ON c.id = r.category_id WHERE r.pattern = %s FOR UPDATE OF r",
+        (pattern,),
     )
     return cursor.fetchone()
 
 
-def spend_by_category(cursor: MySQLCursorAbstract, start: date, end: date) -> list[Row]:
+def delete_rule(cursor: MySQLCursorAbstract, rule_id: int) -> None:
+    cursor.execute("DELETE FROM category_rules WHERE id = %s", (rule_id,))
+
+
+def match_summary(cursor: MySQLCursorAbstract, pattern: str) -> Row:
+    """Count transactions containing ``pattern``. Read-only."""
     cursor.execute(
-        "SELECT COALESCE(c.name, 'Uncategorised') AS category, "
-        "SUM(-t.amount_pence) AS spent_pence, COUNT(*) AS transactions "
+        "SELECT COUNT(*) AS total, "
+        "COALESCE(SUM(category_id IS NULL), 0) AS uncategorised "
+        "FROM transactions WHERE description LIKE %s ESCAPE '|'",
+        (like_contains(pattern),),
+    )
+    return cursor.fetchone()
+
+
+def match_samples(cursor: MySQLCursorAbstract, pattern: str, limit: int) -> list[Row]:
+    cursor.execute(
+        "SELECT t.booked_on, t.description, t.amount_pence, c.name AS category "
         "FROM transactions t LEFT JOIN categories c ON c.id = t.category_id "
-        "WHERE t.booked_on >= %s AND t.booked_on < %s AND t.amount_pence < 0 "
-        "GROUP BY category ORDER BY spent_pence DESC",
-        (start, end),
+        "WHERE t.description LIKE %s ESCAPE '|' "
+        "ORDER BY t.booked_on DESC, t.id DESC LIMIT %s",
+        (like_contains(pattern), limit),
     )
     return cursor.fetchall()
