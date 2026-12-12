@@ -14,21 +14,23 @@ def insert_product(
     name: str,
     url: str,
     url_hash: str,
-    selector: str,
+    source_type: str,
+    selector: str | None,
+    json_pointer: str | None,
     target_price_pence: int | None,
 ) -> int:
     cursor.execute(
-        "INSERT INTO products (name, url, url_hash, css_selector, target_price_pence) "
-        "VALUES (%s, %s, %s, %s, %s)",
-        (name, url, url_hash, selector, target_price_pence),
+        "INSERT INTO products (name, url, url_hash, source_type, css_selector, "
+        "json_pointer, target_price_pence) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (name, url, url_hash, source_type, selector, json_pointer, target_price_pence),
     )
     return int(cursor.lastrowid)
 
 
 def get_product(cursor: MySQLCursorAbstract, name: str) -> Row | None:
     cursor.execute(
-        "SELECT id, name, url, css_selector, target_price_pence, last_alert_pence, "
-        "active "
+        "SELECT id, name, url, source_type, css_selector, json_pointer, "
+        "target_price_pence, last_alert_pence, active "
         "FROM products WHERE name = %s",
         (name,),
     )
@@ -37,8 +39,8 @@ def get_product(cursor: MySQLCursorAbstract, name: str) -> Row | None:
 
 def list_products(cursor: MySQLCursorAbstract, active_only: bool) -> list[Row]:
     cursor.execute(
-        "SELECT id, name, url, css_selector, target_price_pence, last_alert_pence, "
-        "active "
+        "SELECT id, name, url, source_type, css_selector, json_pointer, "
+        "target_price_pence, last_alert_pence, active "
         "FROM products WHERE active >= %s ORDER BY name",
         (1 if active_only else 0,),
     )

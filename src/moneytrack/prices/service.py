@@ -21,7 +21,8 @@ from moneytrack.config import (
 from moneytrack.db import get_cursor, is_duplicate_entry
 from moneytrack.errors import DuplicateError, FetchError, MailError, NotFoundError
 from moneytrack.prices import alerts, repository
-from moneytrack.prices.fetcher import fetch_price, validate_selector, validate_url
+from moneytrack.prices.fetcher import fetch_price, validate_url
+from moneytrack.prices.sources import build_source, validate_source_spec
 from moneytrack.security import Principal, Role, require
 from moneytrack.validation import (
     validate_name,
@@ -52,13 +53,18 @@ def add_product(
     principal: Principal,
     name: str,
     url: str,
-    selector: str,
+    selector: str | None = None,
     target_price_pence: int | None = None,
+    source_type: str = "html",
+    json_pointer: str | None = None,
 ) -> int:
+    """Track a product. ``html`` needs a CSS selector, ``json`` needs a JSON pointer."""
     require(principal, Role.EDITOR)
     actor = principal.username
     name = validate_name(name, "Product name")
-    selector = validate_selector(selector.strip())
+    source_type, selector, json_pointer = validate_source_spec(
+        source_type, selector, json_pointer
+    )
     if target_price_pence is not None:
         target_price_pence = validate_price_pence(target_price_pence)
     url = url.strip()
@@ -67,13 +73,20 @@ def add_product(
     try:
         with get_cursor() as cursor:
             product_id = repository.insert_product(
-                cursor, name, url, url_hash, selector, target_price_pence
+                cursor,
+                name,
+                url,
+                url_hash,
+                source_type,
+                selector,
+                json_pointer,
+                target_price_pence,
             )
             audit.record(
                 cursor,
                 actor,
                 "PRODUCT_ADD",
-                {"name": name, "host": urlsplit(url).hostname},
+                {"name": name, "host": urlsplit(url).hostname, "source": source_type},
             )
     except MySQLError as exc:
         if is_duplicate_entry(exc):
@@ -172,7 +185,7 @@ def _send_alert(
 def _check_one(product: Row, cfg: FetchConfig, smtp: SmtpConfig | None) -> CheckResult:
     name = str(product["name"])
     try:
-        reading = fetch_price(str(product["url"]), str(product["css_selector"]), cfg)
+        reading = fetch_price(str(product["url"]), build_source(product), cfg)
     except FetchError as exc:
         return CheckResult(name, None, None, False, False, str(exc))
     price = reading.price_pence

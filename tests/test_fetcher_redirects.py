@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import socket
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
-from urllib.parse import urlsplit
 
 import pytest
-import requests
 
 from moneytrack.config import FetchConfig
 from moneytrack.errors import (
@@ -19,7 +16,9 @@ from moneytrack.errors import (
 )
 from moneytrack.prices import fetcher
 from moneytrack.prices import service as prices
+from moneytrack.prices.sources import HtmlSelectorSource
 from moneytrack.security import Principal, Role
+from tests.fakeweb import FakeWeb
 
 HTML = b'<span class="price">GBP 12.34</span>'
 CFG = FetchConfig(
@@ -27,45 +26,6 @@ CFG = FetchConfig(
 )
 EDITOR = Principal("alice", Role.EDITOR)
 VIEWER = Principal("vera", Role.VIEWER)
-
-
-class FakeWeb:
-    """Routes are keyed by (host, path and query); DNS maps host name to one address."""
-
-    def __init__(self, monkeypatch, routes, dns=None):
-        self.routes = routes
-        self.dns = {"shop.example.com": "8.8.8.8", "cdn.example.com": "8.8.4.4"} | (
-            dns or {}
-        )
-        self.lookups: list[str] = []
-        self.requests: list[tuple[str, str]] = []
-        monkeypatch.setattr(fetcher.socket, "getaddrinfo", self._resolve)
-        monkeypatch.setattr(
-            fetcher.PinnedHTTPSAdapter,
-            "send",
-            lambda adapter, request, **kwargs: self._send(request),
-        )
-
-    def _resolve(self, host, *args, **kwargs):
-        self.lookups.append(host)
-        address = self.dns[host]
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))]
-
-    def _send(self, request):
-        host = request.headers["Host"]
-        parts = urlsplit(request.url)
-        key = (host, parts.path + (f"?{parts.query}" if parts.query else ""))
-        self.requests.append((host, request.url))
-        status, location, body = self.routes[key]
-        response = requests.Response()
-        response.status_code = status
-        response.request = request  # the real adapter sets these two
-        response.url = request.url
-        response._content = body  # noqa: SLF001
-        response._content_consumed = True  # noqa: SLF001
-        if location is not None:
-            response.headers["Location"] = location
-        return response
 
 
 def _redirect(location, status=301):
@@ -222,12 +182,16 @@ def test_price_reading_reports_the_final_url_only_after_a_redirect(monkeypatch):
             ("shop.example.com", "/new"): _page(),
         },
     )
-    moved = fetcher.fetch_price("https://shop.example.com/old", "span.price", CFG)
+    moved = fetcher.fetch_price(
+        "https://shop.example.com/old", HtmlSelectorSource("span.price"), CFG
+    )
     assert (moved.price_pence, moved.final_url) == (
         1234,
         "https://shop.example.com/new",
     )
-    direct = fetcher.fetch_price("https://shop.example.com/new", "span.price", CFG)
+    direct = fetcher.fetch_price(
+        "https://shop.example.com/new", HtmlSelectorSource("span.price"), CFG
+    )
     assert direct.final_url is None
 
 

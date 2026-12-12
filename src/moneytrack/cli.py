@@ -426,7 +426,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = psub.add_parser("add", help="Track a product")
     p.add_argument("name")
     p.add_argument("url")
-    p.add_argument("--selector", required=True, help="CSS selector for the price")
+    p.add_argument("--source", choices=["html", "json"], default="html")
+    p.add_argument("--selector", help="CSS selector for the price (html source)")
+    p.add_argument(
+        "--pointer",
+        help="JSON pointer to the price, e.g. /offers/0/price (json source)",
+    )
     p.add_argument("--target", type=_pence_arg, help="Alert at or below this price")
     p.set_defaults(handler=_prices_add)
 

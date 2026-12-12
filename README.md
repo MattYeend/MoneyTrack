@@ -252,6 +252,35 @@ To find a selector, open the product page, right-click the price, choose Inspect
 moneytrack summary --month 2026-12
 ```
 
+### Price sources: web pages and JSON APIs
+
+A product reads its price from one of two kinds of source, chosen with `--source`:
+
+```bash
+# A web page: a CSS selector for the element holding the price (the default)
+moneytrack prices add "Kettle" "https://shop.example.com/kettle" --selector "span.price"
+
+# A JSON API endpoint: a JSON pointer (RFC 6901) to the value
+moneytrack prices add "Kettle (API)" "https://api.example.com/v1/products/42" \
+    --source json --pointer /offers/0/price --target 24.99
+```
+
+- Use a JSON source for shops whose pages are built by JavaScript: the page itself shows no price to this tool, but the API the page calls usually does. Find it in your browser's developer tools (Network tab) and only use endpoints the shop documents or allows.
+- A pointer names the value step by step: `/offers/0/price` means key `offers`, then list item 0, then key `price`. `~1` stands for `/` and `~0` for `~` inside a key. List items are counted from 0.
+- The value may be a number or text such as `"24.99"` or `"£1,299.00"`. It is read exactly, never as a binary float, and must be greater than zero and below the maximum price.
+- JSON sources go through exactly the same checks as web pages: HTTPS only, domain on `PRICE_ALLOWED_DOMAINS`, public addresses only (pinned per hop), at most 3 validated redirects, a response size limit and one request per second. Each product stores either a selector or a pointer, never both (the database enforces it).
+
+### Automated price checks and shops' terms
+
+Checking prices automatically is only acceptable if the shop allows it. Before adding a shop:
+
+- Read its terms of service and `robots.txt`. If automated access is forbidden, do not track it.
+- Prefer an official API or price feed over scraping pages.
+- Keep the default one-second gap between requests, and check at most every few hours (the cron example uses six).
+- The tool identifies itself with a clear `User-Agent` and never logs in, solves captchas or tries to get around blocking. If a shop blocks you, stop.
+- Use it for your own personal tracking. Do not republish or resell the prices you collect.
+- You are responsible for complying with each shop's rules and the law where you live.
+
 ### Redirects
 
 Many shops redirect old product links. The fetcher follows **at most 3 redirects**, and checks every hop from scratch: HTTPS only, default port, no credentials in the URL, a host on `PRICE_ALLOWED_DOMAINS`, and only public IP addresses (resolved once and pinned for that hop). A redirect to anything else fails with `Redirect target refused: ...` and no request is sent to it. Loops, missing or malformed `Location` headers and more than 3 hops are errors.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
 
 import requests
@@ -17,6 +17,9 @@ from moneytrack.config import FetchConfig
 from moneytrack.errors import FetchError, ValidationError
 from moneytrack.money import extract_price_pence
 from moneytrack.validation import MAX_PRICE_PENCE
+
+if TYPE_CHECKING:
+    from moneytrack.prices.sources import PriceSource
 
 MAX_URL_LENGTH = 2048
 MAX_REDIRECTS = 3
@@ -122,13 +125,14 @@ def _request_once(
     cfg: FetchConfig,
     port: int | None = None,
     ca_bundle: str | None = None,
+    accept: str = "text/html",
 ) -> tuple[int, str | None, str]:
     """GET ``url`` once from one pinned address, never following a redirect itself.
 
     Returns ``(status, Location header or None, body)``. The body is read only for a
     200 response. ``port`` and ``ca_bundle`` exist for tests.
     """
-    headers = {"User-Agent": cfg.user_agent, "Accept": "text/html", "Host": host}
+    headers = {"User-Agent": cfg.user_agent, "Accept": accept, "Host": host}
     body = bytearray()
     with requests.Session() as session:
         session.trust_env = False  # never let proxy variables bypass the pin
@@ -169,11 +173,11 @@ def _download(
 
 
 def _request_hop(
-    url: str, host: str, addresses: list[str], cfg: FetchConfig
+    url: str, host: str, addresses: list[str], cfg: FetchConfig, accept: str
 ) -> tuple[int, str | None, str]:
     for address in addresses:
         try:
-            return _request_once(url, host, address, cfg)
+            return _request_once(url, host, address, cfg, accept=accept)
         except requests.ConnectionError:
             continue  # try the next pre-checked address
         except requests.RequestException as exc:
@@ -190,7 +194,7 @@ def _redirect_target(current: str, location: str | None) -> str:
     return target
 
 
-def fetch_page(url: str, cfg: FetchConfig) -> Page:
+def fetch_page(url: str, cfg: FetchConfig, accept: str = "text/html") -> Page:
     """Fetch a page, following at most ``MAX_REDIRECTS`` redirects.
 
     Every hop is checked from scratch: HTTPS only, allow-listed host, default port, no
@@ -206,7 +210,7 @@ def fetch_page(url: str, cfg: FetchConfig) -> Page:
             if redirects:
                 raise FetchError(f"Redirect target refused: {exc}") from exc
             raise
-        status, location, body = _request_hop(current, host, addresses, cfg)
+        status, location, body = _request_hop(current, host, addresses, cfg, accept)
         if status == 200:
             return Page(body, current, redirects)
         if redirects == MAX_REDIRECTS:
@@ -243,8 +247,9 @@ def extract_price(html: str, selector: str) -> int:
     return price
 
 
-def fetch_price(url: str, selector: str, cfg: FetchConfig) -> PriceReading:
-    page = fetch_page(url, cfg)
+def fetch_price(url: str, source: PriceSource, cfg: FetchConfig) -> PriceReading:
+    """Fetch ``url`` safely and read the price with ``source``."""
+    page = fetch_page(url, cfg, source.accept)
     return PriceReading(
-        extract_price(page.html, selector), page.final_url if page.redirects else None
+        source.extract(page.html), page.final_url if page.redirects else None
     )
