@@ -13,6 +13,7 @@ from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from mysql.connector import Error as MySQLError
 
@@ -56,22 +57,18 @@ def _print_report(report: dict[str, Any]) -> None:
     print(f"Income: {format_pence(report['income_pence'])}")
     print(f"Spent:  {format_pence(report['spent_pence'])}")
     print(f"Net:    {format_pence(report['net_pence'])}")
-
     for row in report["categories"]:
         line = (
             f"  {row['category']:<24} {format_pence(row['spent_pence']):>12}"
             f"  ({row['transactions']} transactions)"
         )
-
         if row["budget_pence"] is not None:
             line += (
                 f"  budget {format_pence(row['budget_pence'])}"
                 f", left {format_pence(row['remaining_pence'])}"
             )
-
             if row["over_budget"]:
                 line += "  OVER BUDGET"
-
         print(line)
 
 
@@ -152,6 +149,23 @@ def _prices_add(args: argparse.Namespace, who: Principal) -> int:
     return 0
 
 
+def _prices_set_url(args: argparse.Namespace, who: Principal) -> int:
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise ConfigError("Confirm with --yes (no terminal to ask in)")
+        host = urlsplit(args.url).hostname or "?"
+        if (
+            input(f"Change the URL of {args.name!r} to a page on {host}? [y/N] ")
+            .strip()
+            .lower()
+            != "y"
+        ):
+            print("Cancelled", file=sys.stderr)
+            return EXIT_ERROR
+    _print_json({"name": args.name, "url": prices.set_url(who, args.name, args.url)})
+    return 0
+
+
 def _prices_check(args: argparse.Namespace, who: Principal) -> int:
     results = prices.check_prices(who)
     _print_json([asdict(result) for result in results])
@@ -184,7 +198,6 @@ def _audit_verify(args: argparse.Namespace, who: Principal) -> int:
 def _audit_export(args: argparse.Namespace, who: Principal) -> int:
     for row in audit.export_rows(who, args.after_id, args.limit):
         print(json.dumps(row, default=str, sort_keys=True))
-
     return 0
 
 
@@ -196,15 +209,11 @@ def _read_new_password(args: argparse.Namespace) -> str:
         if not value:
             raise ConfigError(f"Environment variable {args.password_env} is empty")
         return value
-
     if not sys.stdin.isatty():
         raise ConfigError("No terminal: use --password-env to supply the password")
-
     first = getpass.getpass("New password: ")
-
     if first != getpass.getpass("Repeat password: "):
         raise ConfigError("Passwords do not match")
-
     return first
 
 
@@ -319,7 +328,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="moneytrack", description=__doc__)
     top = parser.add_subparsers(dest="domain", required=True)
 
-    # Finance
     fin = top.add_parser("finance", help="Personal finance")
     fsub = fin.add_subparsers(dest="command", required=True)
 
@@ -380,7 +388,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--month", help="YYYY-MM (default: current month)")
     p.set_defaults(handler=_report)
 
-    # Prices
     pri = top.add_parser("prices", help="Price tracker")
     psub = pri.add_subparsers(dest="command", required=True)
 
@@ -390,6 +397,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--selector", required=True, help="CSS selector for the price")
     p.add_argument("--target", type=_pence_arg, help="Alert at or below this price")
     p.set_defaults(handler=_prices_add)
+
+    p = psub.add_parser(
+        "set-url", help="Change a product's URL (asks for confirmation)"
+    )
+    p.add_argument("name")
+    p.add_argument("url")
+    p.add_argument("--yes", action="store_true", help="Do not ask for confirmation")
+    p.set_defaults(handler=_prices_set_url)
 
     p = psub.add_parser("check", help="Fetch current prices")
     p.set_defaults(handler=_prices_check)
@@ -492,20 +507,15 @@ def build_parser() -> argparse.ArgumentParser:
 def _sign_in() -> Principal:
     """Authenticate from MONEYTRACK_USER and a password from the environment or prompt."""
     username = os.environ.get("MONEYTRACK_USER", "").strip()
-
     if not username:
         raise ConfigError("MONEYTRACK_USER is not set")
-
     password = os.environ.get("MONEYTRACK_PASSWORD", "")
-
     if not password:
         if not sys.stdin.isatty():
             raise ConfigError(
                 "Set MONEYTRACK_PASSWORD, or run in a terminal to be asked"
             )
-
         password = getpass.getpass(f"Password for {username}: ")
-
     return auth.authenticate(username, password)
 
 
@@ -519,19 +529,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         who = None if args.domain == "admin" else _sign_in()
         return handler(args, who)
-
     except (AuthenticationError, PermissionDeniedError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_DENIED
-
     except MoneyTrackError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_ERROR
-
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return EXIT_CONFIG
-
     except MySQLError:
         logger.exception("Database error")
         print(

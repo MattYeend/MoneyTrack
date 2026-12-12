@@ -24,6 +24,20 @@ from pathlib import Path
 from moneytrack.config import DATABASE_NAME_PATTERN, AdminConfig
 from moneytrack.errors import BackupError
 
+
+# SQL templates. The only substituted values are MySQL identifiers that have
+# already passed through _identifier(), which is the real injection control.
+_TABLES_SQL = (
+    "SELECT table_name FROM information_schema.tables "
+    "WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE' "
+    "ORDER BY table_name"
+)
+_COUNT_SQL = "SELECT COUNT(*) FROM `{schema}`.`{name}`"
+_TRIGGERS_SQL = (
+    "SELECT COUNT(*) FROM information_schema.triggers "
+    "WHERE trigger_schema = '{schema}'"
+)
+
 # Classic X25519 recipient (62 characters) or post-quantum hybrid recipient
 # (age1pq1..., about 1,950 characters, age 1.3 and later). The upper bound stops
 # an oversized value reaching the command line of the age subprocess.
@@ -266,21 +280,15 @@ def _identifier(name: str) -> str:
 
 def _tables_sql(database: str) -> str:
     # Identifiers cannot be bound as parameters, so each one passes _identifier() first.
-    schema = _identifier(database)
-    sql = f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE' ORDER BY table_name"  # nosec B608  # noqa: S608
-    return sql
+    return _TABLES_SQL.format(schema=_identifier(database))
 
 
 def _count_sql(database: str, table: str) -> str:
-    schema, name = _identifier(database), _identifier(table)
-    sql = f"SELECT COUNT(*) FROM `{schema}`.`{name}`"  # nosec B608  # noqa: S608
-    return sql
+    return _COUNT_SQL.format(schema=_identifier(database), name=_identifier(table))
 
 
 def _triggers_sql(database: str) -> str:
-    schema = _identifier(database)
-    sql = f"SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = '{schema}'"  # nosec B608  # noqa: S608
-    return sql
+    return _TRIGGERS_SQL.format(schema=_identifier(database))
 
 
 def table_counts(

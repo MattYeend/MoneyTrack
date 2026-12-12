@@ -14,6 +14,7 @@ from moneytrack.config import FetchConfig, SmtpConfig
 from moneytrack.errors import MailError
 from moneytrack.prices import alerts
 from moneytrack.prices import service as prices
+from moneytrack.prices.fetcher import PriceReading
 from moneytrack.security import Principal, Role
 
 EDITOR = Principal("alice", Role.EDITOR)
@@ -267,7 +268,9 @@ def _run(products, price_by_name, smtp, previous=3000, send=None):
         patch("moneytrack.prices.service.load_smtp_config", return_value=smtp),
         patch(
             "moneytrack.prices.service.fetch_price",
-            side_effect=lambda url, selector, cfg: price_by_name[url.rsplit("/", 1)[1]],
+            side_effect=lambda url, selector, cfg: PriceReading(
+                price_by_name[url.rsplit("/", 1)[1]], None
+            ),
         ),
         patch("moneytrack.prices.service.mailer.send", mail_send),
         patch("moneytrack.prices.service.time.sleep"),

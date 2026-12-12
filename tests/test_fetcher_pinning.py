@@ -7,7 +7,6 @@ import shutil
 import socket
 import ssl
 import subprocess  # noqa: S404
-import sys
 import threading
 
 import pytest
@@ -20,6 +19,19 @@ from moneytrack.prices import fetcher
 HOST = "shop.example.com"
 HTML = b'<span class="price">GBP 12.34</span>'
 
+
+import ssl
+import sys
+
+
+class _QuietHTTPServer(http.server.HTTPServer):
+    """Test server that stays silent on expected client-side TLS aborts."""
+
+    def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ssl.SSLError, ConnectionError)):
+            return
+        super().handle_error(request, client_address)
 
 def _cfg() -> FetchConfig:
     return FetchConfig(frozenset({HOST}), 5, 100_000, "test")
@@ -115,9 +127,9 @@ def test_unexpected_status_is_reported(monkeypatch):
         fetcher.socket, "getaddrinfo", lambda *a, **k: [_info("8.8.8.8")]
     )
     monkeypatch.setattr(
-        fetcher.PinnedHTTPSAdapter, "send", lambda self, request, **kw: _response(302)
+        fetcher.PinnedHTTPSAdapter, "send", lambda self, request, **kw: _response(500)
     )
-    with pytest.raises(FetchError, match="HTTP status 302"):
+    with pytest.raises(FetchError, match="HTTP status 500"):
         fetcher.fetch_html(f"https://{HOST}/p", _cfg())
 
 
@@ -147,6 +159,12 @@ pytestmark_tls = pytest.mark.skipif(
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
+        if self.path.startswith("/moved"):
+            self.send_response(301)
+            self.send_header("Location", "/target?id=1")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Length", str(len(HTML)))
         self.end_headers()
@@ -154,15 +172,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
-
-
-class _TLSServer(http.server.HTTPServer):
-    """Stay quiet about the disconnect that the rejected certificate test causes."""
-
-    def handle_error(self, request, client_address):
-        if isinstance(sys.exc_info()[1], ConnectionError):
-            return
-        super().handle_error(request, client_address)
 
 
 @pytest.fixture
@@ -193,7 +202,7 @@ def tls_server(tmp_path):
     )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
-    server = _TLSServer(("127.0.0.1", 0), _Handler)
+    server = _QuietHTTPServer(("127.0.0.1", 0), _Handler)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -223,3 +232,12 @@ def test_certificate_for_another_hostname_is_rejected(tls_server):
             port=port,
             ca_bundle=cert,
         )
+
+
+@pytestmark_tls
+def test_a_real_redirect_is_reported_not_followed(tls_server):
+    port, cert = tls_server
+    status, location, body = fetcher._request_once(
+        f"https://{HOST}/moved", HOST, "127.0.0.1", _cfg(), port=port, ca_bundle=cert
+    )
+    assert (status, location, body) == (301, "/target?id=1", "")

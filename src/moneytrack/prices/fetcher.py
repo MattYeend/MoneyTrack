@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
 
 import requests
 import soupsieve
@@ -18,6 +19,8 @@ from moneytrack.money import extract_price_pence
 from moneytrack.validation import MAX_PRICE_PENCE
 
 MAX_URL_LENGTH = 2048
+MAX_REDIRECTS = 3
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 READ_CHUNK_BYTES = 8192
 
 
@@ -99,15 +102,32 @@ def validate_selector(selector: str) -> str:
     return selector
 
 
-def _download(
+@dataclass(frozen=True, slots=True)
+class Page:
+    html: str
+    final_url: str
+    redirects: int
+
+
+@dataclass(frozen=True, slots=True)
+class PriceReading:
+    price_pence: int
+    final_url: str | None  # set only when the page redirected to a different URL
+
+
+def _request_once(
     url: str,
     host: str,
     address: str,
     cfg: FetchConfig,
     port: int | None = None,
     ca_bundle: str | None = None,
-) -> str:
-    """Fetch ``url`` from one pinned address. ``port`` and ``ca_bundle`` are for tests."""
+) -> tuple[int, str | None, str]:
+    """GET ``url`` once from one pinned address, never following a redirect itself.
+
+    Returns ``(status, Location header or None, body)``. The body is read only for a
+    200 response. ``port`` and ``ca_bundle`` exist for tests.
+    """
     headers = {"User-Agent": cfg.user_agent, "Accept": "text/html", "Host": host}
     body = bytearray()
     with requests.Session() as session:
@@ -121,26 +141,85 @@ def _download(
             allow_redirects=False,
             stream=True,
         ) as response:
-            if response.status_code != 200:
-                raise FetchError(f"Unexpected HTTP status {response.status_code}")
+            status = response.status_code
+            if status in REDIRECT_STATUSES:
+                return status, response.headers.get("Location"), ""
+            if status != 200:
+                raise FetchError(f"Unexpected HTTP status {status}")
             for chunk in response.iter_content(READ_CHUNK_BYTES):
                 body.extend(chunk)
                 if len(body) > cfg.max_bytes:
                     raise FetchError("Response is too large")
-    return body.decode("utf-8", errors="replace")
+    return 200, None, body.decode("utf-8", errors="replace")
 
 
-def fetch_html(url: str, cfg: FetchConfig) -> str:
-    host = validate_url(url, cfg.allowed_domains)
-    addresses = resolve_public_addresses(host)
+def _download(
+    url: str,
+    host: str,
+    address: str,
+    cfg: FetchConfig,
+    port: int | None = None,
+    ca_bundle: str | None = None,
+) -> str:
+    """Fetch one page body from one pinned address; any non-200 status is an error."""
+    status, _, body = _request_once(url, host, address, cfg, port, ca_bundle)
+    if status != 200:
+        raise FetchError(f"Unexpected HTTP status {status}")
+    return body
+
+
+def _request_hop(
+    url: str, host: str, addresses: list[str], cfg: FetchConfig
+) -> tuple[int, str | None, str]:
     for address in addresses:
         try:
-            return _download(url, host, address, cfg)
+            return _request_once(url, host, address, cfg)
         except requests.ConnectionError:
             continue  # try the next pre-checked address
         except requests.RequestException as exc:
             raise FetchError("Request failed") from exc
     raise FetchError("Request failed")
+
+
+def _redirect_target(current: str, location: str | None) -> str:
+    if not location:
+        raise FetchError("Redirect without a Location header")
+    if len(location) > MAX_URL_LENGTH or any(char in location for char in "\r\n\x00"):
+        raise FetchError("Redirect location is not valid")
+    target, _fragment = urldefrag(urljoin(current, location.strip()))
+    return target
+
+
+def fetch_page(url: str, cfg: FetchConfig) -> Page:
+    """Fetch a page, following at most ``MAX_REDIRECTS`` redirects.
+
+    Every hop is checked from scratch: HTTPS only, allow-listed host, default port, no
+    credentials, and only public IP addresses (resolved once and then pinned).
+    """
+    current = url
+    visited = {url}
+    for redirects in range(MAX_REDIRECTS + 1):
+        try:
+            host = validate_url(current, cfg.allowed_domains)
+            addresses = resolve_public_addresses(host)
+        except FetchError as exc:
+            if redirects:
+                raise FetchError(f"Redirect target refused: {exc}") from exc
+            raise
+        status, location, body = _request_hop(current, host, addresses, cfg)
+        if status == 200:
+            return Page(body, current, redirects)
+        if redirects == MAX_REDIRECTS:
+            raise FetchError("Too many redirects")
+        current = _redirect_target(current, location)
+        if current in visited:
+            raise FetchError("Redirect loop")
+        visited.add(current)
+    raise FetchError("Too many redirects")  # pragma: no cover
+
+
+def fetch_html(url: str, cfg: FetchConfig) -> str:
+    return fetch_page(url, cfg).html
 
 
 def extract_price(html: str, selector: str) -> int:
@@ -164,5 +243,8 @@ def extract_price(html: str, selector: str) -> int:
     return price
 
 
-def fetch_price(url: str, selector: str, cfg: FetchConfig) -> int:
-    return extract_price(fetch_html(url, cfg), selector)
+def fetch_price(url: str, selector: str, cfg: FetchConfig) -> PriceReading:
+    page = fetch_page(url, cfg)
+    return PriceReading(
+        extract_price(page.html, selector), page.final_url if page.redirects else None
+    )

@@ -99,3 +99,13 @@ def set_last_alert(
         "UPDATE products SET last_alert_pence = %s WHERE id = %s",
         (price_pence, product_id),
     )
+
+
+def update_url(
+    cursor: MySQLCursorAbstract, product_id: int, url: str, url_hash: str
+) -> None:
+    cursor.execute(
+        "UPDATE products SET url = %s, url_hash = %s, last_alert_pence = NULL "
+        "WHERE id = %s",
+        (url, url_hash, product_id),
+    )

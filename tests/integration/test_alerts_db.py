@@ -10,6 +10,7 @@ import pytest
 from moneytrack.config import FetchConfig, SmtpConfig
 from moneytrack.errors import MailError
 from moneytrack.prices import service as prices
+from moneytrack.prices.fetcher import PriceReading
 from moneytrack.security import Principal, Role
 
 pytestmark = pytest.mark.integration
@@ -38,7 +39,10 @@ def _check(price, send):
     with (
         patch("moneytrack.prices.service.load_fetch_config", return_value=FETCH),
         patch("moneytrack.prices.service.load_smtp_config", return_value=SMTP),
-        patch("moneytrack.prices.service.fetch_price", return_value=price),
+        patch(
+            "moneytrack.prices.service.fetch_price",
+            return_value=PriceReading(price, None),
+        ),
         patch("moneytrack.prices.service.mailer.send", send),
         patch("moneytrack.prices.service.time.sleep"),
     ):

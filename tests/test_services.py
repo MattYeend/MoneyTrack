@@ -17,6 +17,7 @@ from moneytrack.errors import (
 )
 from moneytrack.finance import service as finance
 from moneytrack.prices import service as prices
+from moneytrack.prices.fetcher import PriceReading
 from moneytrack.security import Principal, Role
 from moneytrack.validation import month_bounds, parse_month
 
@@ -123,7 +124,10 @@ def test_check_prices_alert_flags():
             "moneytrack.prices.service.load_fetch_config",
             return_value=_fetch_config(),
         ),
-        patch("moneytrack.prices.service.fetch_price", return_value=2400),
+        patch(
+            "moneytrack.prices.service.fetch_price",
+            return_value=PriceReading(2400, None),
+        ),
         patch("moneytrack.prices.service.time.sleep"),
     ):
         results = prices.check_prices(EDITOR)

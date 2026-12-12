@@ -64,6 +64,7 @@ moneytrack finance export report --output ~/report-2026-12.csv --month 2026-12
 | `prices check` | Fetch current prices, store them and flag drops and target hits |
 | `prices history` | Show the stored price history |
 | `prices list` | List tracked products |
+| `prices set-url` | Point a product at a new URL (asks you to confirm) |
 | `prices remove` | Stop tracking a product and delete its history |
 
 Fetching is hardened against server-side request forgery: HTTPS only, a mandatory domain allow-list, private and loopback addresses blocked, no redirects and a response size cap.
@@ -229,6 +230,19 @@ To find a selector, open the product page, right-click the price, choose Inspect
 ```bash
 moneytrack summary --month 2026-12
 ```
+
+### Redirects
+
+Many shops redirect old product links. The fetcher follows **at most 3 redirects**, and checks every hop from scratch: HTTPS only, default port, no credentials in the URL, a host on `PRICE_ALLOWED_DOMAINS`, and only public IP addresses (resolved once and pinned for that hop). A redirect to anything else fails with `Redirect target refused: ...` and no request is sent to it. Loops, missing or malformed `Location` headers and more than 3 hops are errors.
+
+When a page has moved, `prices check` reports the new address in `final_url`. To store it (it is checked by the same rules as a new product and you are asked to confirm):
+
+```bash
+moneytrack prices set-url "Kettle" "https://shop.example.com/new-address"
+moneytrack prices set-url "Kettle" "https://shop.example.com/new-address" --yes   # no prompt
+```
+
+The change is audited (product name and host only), and the alert memory for that product is cleared.
 
 ### Email alerts
 
@@ -617,7 +631,8 @@ Reference the issue (`Closes #12`) and tick the checklist below.
 | `Configuration error: PRICE_ALLOWED_DOMAINS must list at least one domain` | Set `PRICE_ALLOWED_DOMAINS` before using `prices` commands. |
 | `Error: a database error occurred` | Run with `LOG_LEVEL=INFO` and check the log. Common causes: wrong password, user not created with the grants, `REQUIRE SSL` without TLS. |
 | `Host is not in PRICE_ALLOWED_DOMAINS` | Add the retailer's domain to the allow-list. |
-| `Unexpected HTTP status 301` or `302` | Redirects are refused. Use the final canonical URL. |
+| `Redirect target refused: ...` | A redirect left the allow-list, used http or another port, or pointed at a private address. Add the domain to `PRICE_ALLOWED_DOMAINS` only if you trust it, or use the final address with `prices set-url`. |
+| `Too many redirects` or `Redirect loop` | The shop redirects more than 3 times or in a circle. Use the final address with `prices set-url`. |
 | `Price element not found on the page` | The page is JavaScript-rendered or the selector is wrong. Check the selector, or use the retailer's API where terms allow. |
 | Trigger creation fails with error 1419 | Binary logging is on. Ask your DBA to enable `log_bin_trust_function_creators`. |
 | Docker: `db` never becomes healthy | Check `docker compose logs db`. If the volume was created earlier with other passwords, run `docker compose down --volumes` and start again. |
