@@ -119,6 +119,23 @@ def authenticate(username: str, password: str) -> Principal:
     return principal
 
 
+def load_principal(username: str) -> Principal | None:
+    """Look up an active user, for requests that carry a valid token.
+
+    Reading the role from the database on every request means a deactivated user or a
+    changed role takes effect immediately, even for a token that has not expired.
+    """
+    try:
+        name = validate_actor(username)
+    except ValidationError:
+        return None
+    with get_cursor() as cursor:
+        row = users_repository.get_active_user(cursor, name)
+    if row is None:
+        return None
+    return Principal(str(row["username"]), Role.parse(str(row["role"])))
+
+
 def add_user(principal: Principal, username: str, password: str, role_name: str) -> int:
     require(principal, Role.ADMIN)
     username = validate_actor(username)

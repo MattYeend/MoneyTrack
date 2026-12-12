@@ -22,7 +22,7 @@ RUN groupadd --system --gid 10001 app \
  && useradd --system --uid 10001 --gid app --no-create-home \
     --shell /usr/sbin/nologin app
 COPY --from=build /wheels /wheels
-RUN pip install --no-index --find-links=/wheels moneytrack \
+RUN pip install --no-index --find-links=/wheels "moneytrack[api]" \
  && rm -rf /wheels
 USER app
 WORKDIR /data

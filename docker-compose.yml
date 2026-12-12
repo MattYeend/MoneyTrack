@@ -1,4 +1,3 @@
-
 name: moneytrack
 
 services:
@@ -78,6 +77,70 @@ services:
       - backend
       - egress
 
+  api:
+    build: .
+    image: moneytrack:0.1.0
+    profiles: ["api"]
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint:
+      - uvicorn
+      - --factory
+      - moneytrack.api.app:create_app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --no-server-header
+      - --log-level
+      - warning
+    # No `ports:` on purpose. Put a TLS-terminating reverse proxy on the `edge` network
+    # (see docs/API.md) rather than publishing this service to the host.
+    expose:
+      - "8000"
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_USER: moneytrack_app
+      DB_PASSWORD: ${MONEYTRACK_DB_PASSWORD:?Set MONEYTRACK_DB_PASSWORD in .env}
+      DB_NAME: moneytrack
+      DB_POOL_SIZE: ${API_DB_POOL_SIZE:-10}
+      DB_SSL_DISABLED: "false"
+      DB_SSL_CA: /run/certs/ca.pem
+      API_TOKEN_SECRET: ${API_TOKEN_SECRET:?Set API_TOKEN_SECRET in .env (openssl rand -hex 32)}
+      API_TOKEN_TTL_SECONDS: ${API_TOKEN_TTL_SECONDS:-900}
+      API_RATE_LIMIT_PER_MINUTE: ${API_RATE_LIMIT_PER_MINUTE:-120}
+      API_LOGIN_LIMIT_PER_MINUTE: ${API_LOGIN_LIMIT_PER_MINUTE:-10}
+      API_MAX_BODY_BYTES: ${API_MAX_BODY_BYTES:-65536}
+      API_ENABLE_DOCS: ${API_ENABLE_DOCS:-false}
+      API_TRUST_FORWARDED_FOR: ${API_TRUST_FORWARDED_FOR:-false}
+      PRICE_ALLOWED_DOMAINS: ${PRICE_ALLOWED_DOMAINS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-WARNING}
+    volumes:
+      - ./certs/ca.pem:/run/certs/ca.pem:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status == 200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    networks:
+      - backend
+      - edge
+
   migrate:
     build: .
     image: moneytrack:0.1.0
@@ -121,5 +184,7 @@ volumes:
 
 networks:
   backend:
-    internal: true
-  egress: {}
+    internal: true   # no route to the internet or the host
+  edge:
+    internal: true   # a reverse proxy joins this network; the API is never published directly
+  egress: {}         # outbound access for price checks (app only)

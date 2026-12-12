@@ -89,3 +89,11 @@ def set_password_hash(
         (password_hash, username),
     )
     return int(cursor.rowcount)
+
+
+def get_active_user(cursor: MySQLCursorAbstract, username: str) -> Row | None:
+    cursor.execute(
+        "SELECT username, role FROM users WHERE username = %s AND active = 1",
+        (username,),
+    )
+    return cursor.fetchone()

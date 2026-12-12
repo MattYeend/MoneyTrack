@@ -19,6 +19,7 @@ Built with Python 3.11+ and MySQL 8, following secure coding practice aligned to
 - [Configuration](#configuration)
 - [Project structure](#project-structure)
 - [Security](#security)
+- [HTTP API](#http-api)
 - [Backups](#backups)
 - [Maintenance: reproducible builds](#maintenance-reproducible-builds)
 - [Contributing](#contributing)
@@ -495,6 +496,13 @@ All settings come from environment variables (a `.env` file is loaded automatica
 | `SMTP_SECURITY` | `starttls` | `starttls` or `ssl`; plain text is not supported |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | none | Set both or neither |
 | `SMTP_FROM`, `SMTP_TO` | none (required with `SMTP_HOST`) | Sender and recipient addresses |
+| `API_TOKEN_SECRET` | none (required for the API) | At least 32 random characters; signs access tokens |
+| `API_TOKEN_TTL_SECONDS` | `900` | Token lifetime (60 to 86400) |
+| `API_RATE_LIMIT_PER_MINUTE` | `120` | Requests per client address |
+| `API_LOGIN_LIMIT_PER_MINUTE` | `10` | Sign-in attempts per client address |
+| `API_MAX_BODY_BYTES` | `65536` | Largest request body |
+| `API_ENABLE_DOCS` | `false` | Serve `/docs`, `/redoc` and `/openapi.json` |
+| `API_TRUST_FORWARDED_FOR` | `false` | Use `X-Forwarded-For` from exactly one trusted proxy |
 | `BACKUP_AGE_RECIPIENT` | none | age public key that backups are encrypted for |
 | `BACKUP_AGE_IDENTITY` | none | Path to the age private key, used only by `verify-backup` and `backup --verify` |
 | `LOG_LEVEL` | `WARNING` | Python logging level |
@@ -517,6 +525,7 @@ moneytrack/
     backup.py                    Encrypted backups and verified restore
     money.py                     Exact pence parsing and formatting
     mailer.py                    TLS-only alert email sender
+    api/                         Authenticated HTTP API (FastAPI)
     validation.py                Allow-list input validation
     audit.py                     Hash-chained audit log writer and verifier
     auth.py, security.py         Sign-in, roles and user management
@@ -547,6 +556,19 @@ The code follows three layers: the CLI calls a service layer (validation and bus
 Sign-in attempts for unknown user names are audited but cannot be rate limited per user; per-address limiting belongs in front of any network API.
 
 **Reporting a vulnerability:** do not open a public issue. Contact the maintainers privately and include steps to reproduce.
+
+## HTTP API
+
+An optional, authenticated JSON API over the same service layer: same roles, same audit log, no SQL of its own. It is **not published to the host**; run it behind a reverse proxy that terminates TLS.
+
+```bash
+openssl rand -hex 32          # set the result as API_TOKEN_SECRET in .env
+docker compose --profile api up -d api
+```
+
+Sign in with `POST /v1/auth/login` to get a 15-minute bearer token; the role is re-read from the database on every request, so deactivating a user cuts off their token at once. Requests are rate limited, body size limited and strictly validated; errors never reveal SQL or stack traces; every response carries security headers; the interactive documentation pages are off unless you set `API_ENABLE_DOCS=true`.
+
+Full endpoint list, examples, reverse proxy notes and limits: [docs/API.md](docs/API.md).
 
 ## Backups
 

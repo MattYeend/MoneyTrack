@@ -39,3 +39,11 @@ class MailError(MoneyTrackError):
 
 class BackupError(MoneyTrackError):
     """A backup or restore check could not be completed safely."""
+
+
+class RateLimitedError(MoneyTrackError):
+    """Too many requests. ``retry_after`` is the number of seconds to wait."""
+
+    def __init__(self, message: str, retry_after: int) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
