@@ -6,6 +6,7 @@ import http.server
 import shutil
 import socket
 import ssl
+import sys
 import subprocess  # noqa: S404
 import threading
 
@@ -18,9 +19,6 @@ from moneytrack.prices import fetcher
 
 HOST = "shop.example.com"
 HTML = b'<span class="price">GBP 12.34</span>'
-
-
-import sys
 
 
 class _QuietHTTPServer(http.server.HTTPServer):
