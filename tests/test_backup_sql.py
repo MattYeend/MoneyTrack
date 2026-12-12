@@ -1,6 +1,7 @@
 import pytest
 
 from moneytrack import backup
+from moneytrack.errors import BackupError
 
 UNSAFE = ["a'b", "a`b", "a b", "a\n", "", "x" * 65, "a;DROP TABLE t", "a-b"]
 
@@ -28,23 +29,23 @@ def test_triggers_sql_exact_output() -> None:
 
 @pytest.mark.parametrize("value", UNSAFE)
 def test_identifier_rejects_unsafe_values(value: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(BackupError):
         backup._identifier(value)
 
 
 @pytest.mark.parametrize("value", UNSAFE)
 def test_sql_builders_reject_unsafe_database(value: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(BackupError):
         backup._tables_sql(value)
-    with pytest.raises(ValueError):
+    with pytest.raises(BackupError):
         backup._count_sql(value, "users")
-    with pytest.raises(ValueError):
+    with pytest.raises(BackupError):
         backup._triggers_sql(value)
 
 
 @pytest.mark.parametrize("value", UNSAFE)
 def test_count_sql_rejects_unsafe_table(value: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(BackupError):
         backup._count_sql("moneytrack", value)
 
 
