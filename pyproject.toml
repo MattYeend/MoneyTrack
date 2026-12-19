@@ -12,7 +12,7 @@ dependencies = [
     "python-dotenv>=1.2.4,<2",
     "argon2-cffi>=23.1,<26",
     "requests>=2.34.2,<3",
-    "beautifulsoup4>=4.12,<5",
+    "beautifulsoup4>=4.15.0,<5",
     "soupsieve>=4.0.1,<5",
 ]
 
