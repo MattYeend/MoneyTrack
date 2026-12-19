@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,10 @@ COMPOSE_TEXT = (
     "  app:\n"
     "    image: moneytrack:0.1.0\n"
 )
+
+# Matches "FROM [--flag=value] <repository>:<tag>" and captures the image
+# reference without any existing digest. Formatted with the repository name.
+FROM_PATTERN = r"^FROM\s+(?:--\S+\s+)?({repository}:[^\s@]+)"
 
 
 def test_unpinned_images_are_found_but_own_image_and_scratch_are_ignored():
@@ -84,18 +89,30 @@ def test_a_malformed_digest_from_the_resolver_is_refused(bad):
 
 
 @pytest.mark.parametrize(
-    ("relative_path", "image"),
+    ("relative_path", "repository"),
     [
-        ("Dockerfile", "python:3.13-slim"),
-        ("docker/mysql/Dockerfile", "mysql:26.10"),
+        ("Dockerfile", "python"),
+        ("docker/mysql/Dockerfile", "mysql"),
     ],
 )
-def test_repository_dockerfiles_are_covered_by_the_script(relative_path, image):
-    """Every real Dockerfile must be registered and its base image understood."""
+def test_repository_dockerfiles_are_covered_by_the_script(relative_path, repository):
+    """Every real Dockerfile must be registered and its base image understood.
+
+    The tag is read from the Dockerfile itself so that routine base image
+    bumps (for example from Dependabot) do not require a test edit.
+    """
     path = pin.ROOT / relative_path
     assert path in pin.FILES
 
     text = path.read_text(encoding="utf-8")
+    match = re.search(
+        FROM_PATTERN.format(repository=re.escape(repository)),
+        text,
+        re.MULTILINE | re.IGNORECASE,
+    )
+    assert match is not None, f"No {repository} base image found in {path}"
+    image = match.group(1)
+
     pinned = pin.pin_text(text, pin.FILES[path], lambda ref: DIGEST_A)
     assert f"{image}@{DIGEST_A}" in pinned
 
