@@ -13,7 +13,7 @@ dependencies = [
     "argon2-cffi>=25.1.0,<26",
     "requests>=2.34.2,<3",
     "beautifulsoup4>=4.15.0,<5",
-    "soupsieve>=4.0.1,<5",
+    "soupsieve>=4.1.6,<5",
 ]
 
 [project.optional-dependencies]
