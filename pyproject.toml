@@ -18,13 +18,13 @@ dependencies = [
 
 [project.optional-dependencies]
 api = [
-    "fastapi>=0.115,<1",
+    "fastapi>=0.168.4,<1",
     "uvicorn>=0.58.0,<1",
 ]
 dev = [
     "httpx>=0.29.0,<1",
     "pytest>=9.2.0",
-    "ruff>=0.17.7",
+    "ruff>=0.17.8",
     "bandit>=1.9.4",
     "pip-audit>=2.10.1",
     "pip-tools>=7.7.0,<8",
